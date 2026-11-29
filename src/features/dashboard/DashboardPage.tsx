@@ -76,6 +76,7 @@ export function DashboardPage() {
       return t('basic_settings.routing_strategy_weighted_round_robin');
     }
     if (raw === 'fill-first') return t('basic_settings.routing_strategy_fill_first');
+    if (raw === 'fill-most-used') return t('basic_settings.routing_strategy_fill_most_used');
     return raw;
   }, [config?.routingStrategy, t]);
 

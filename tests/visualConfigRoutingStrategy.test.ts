@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { createElement, useState } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { parse as parseYaml } from 'yaml';
-import { parseRoutingStrategy, useVisualConfig } from '../src/hooks/useVisualConfig';
+import { parseRoutingStrategy } from '../src/hooks/useVisualConfig';
+import { searchConfigFields } from '../src/features/config/searchIndex';
+import { runVisualConfig } from './helpers/visualConfig';
 
-describe('visual config weighted routing strategy', () => {
+describe('visual config routing strategy', () => {
   test('recognizes the weighted-round-robin backend value', () => {
     expect(parseRoutingStrategy('weighted-round-robin')).toBe('weighted-round-robin');
     expect(parseRoutingStrategy('weightedroundrobin')).toBe('weighted-round-robin');
@@ -15,28 +15,33 @@ describe('visual config weighted routing strategy', () => {
     expect(parseRoutingStrategy(undefined)).toBe('round-robin');
   });
 
-  test('writes weighted-round-robin without coercing it to round-robin', () => {
-    function Harness() {
-      const visualConfig = useVisualConfig();
-      const [phase, setPhase] = useState(0);
-
-      if (phase === 0) {
-        visualConfig.setVisualValues({ routingStrategy: 'weighted-round-robin' });
-        setPhase(1);
-      } else {
-        return createElement(
-          'pre',
-          null,
-          visualConfig.applyVisualChangesToYaml('routing:\n  strategy: round-robin\n')
-        );
-      }
-
-      return null;
+  test.each(['fill-most-used', 'FillMostUsed', ' FMU '])(
+    'loads %j as Fill Most Used and preserves the saved value during unrelated edits',
+    (strategy) => {
+      const yaml = `server: {port: 8317}\nrouting: {strategy: ${JSON.stringify(strategy)}}\n`;
+      const config = runVisualConfig(yaml, [{ port: '9000' }]);
+      expect(config.visualValues.routingStrategy).toBe('fill-most-used');
+      expect(parseYaml(config.applyVisualChangesToYaml(yaml))).toEqual({
+        server: { port: 9000 },
+        routing: { strategy },
+      });
     }
+  );
 
-    const markup = renderToStaticMarkup(createElement(Harness));
-    const result = markup.slice('<pre>'.length, -'</pre>'.length);
+  test.each(['weighted-round-robin', 'fill-most-used'] as const)(
+    'writes the canonical value when selecting %s',
+    (routingStrategy) => {
+      const yaml = 'routing:\n  strategy: round-robin\n';
+      const config = runVisualConfig(yaml, [{ routingStrategy }]);
+      expect(parseYaml(config.applyVisualChangesToYaml(yaml))).toEqual({
+        routing: { strategy: routingStrategy },
+      });
+    }
+  );
 
-    expect(parseYaml(result)).toEqual({ routing: { strategy: 'weighted-round-robin' } });
+  test.each(['fill-most-used', 'fillmostused', 'fmu'])('finds routing strategy by %s', (query) => {
+    expect(searchConfigFields(query, (key) => key).map(({ fieldId }) => fieldId)).toContain(
+      'routingStrategy'
+    );
   });
 });
