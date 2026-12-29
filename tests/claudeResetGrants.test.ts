@@ -24,7 +24,11 @@ import {
   ResetGrantPreflightError,
   resetGrantFailureMessageKey,
   RETRY_WINDOW_MS,
+  resetGrantOperations,
 } from '../src/features/quota/providers/claude/resetGrantOperations';
+import { useClaudeResetGrants } from '../src/features/quota/providers/claude/ClaudeResetGrants';
+import { authFilesApi } from '../src/services/api';
+import { useNotificationStore } from '../src/stores';
 
 const organization = '11111111-2222-3333-4444-555555555555';
 const grant = { id: 'test-grant', resets_total: 2, resets_left: 2, usable_now: true };
@@ -524,5 +528,107 @@ test('a restored stale count is muted, explained, and cannot start a spend', asy
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+type ResetAnswer = Awaited<ReturnType<typeof resetGrantOperations.run>>;
+
+/** Drives the hook's confirmation handler and records its side effects. */
+async function confirmReset(answer: ResetAnswer, clear: typeof authFilesApi.resetCooldown) {
+  const originals = {
+    run: resetGrantOperations.run,
+    inspect: resetGrantOperations.inspect,
+    resetCooldown: authFilesApi.resetCooldown,
+  };
+  // Static rendering reads zustand's initial state; the handler reads the live one.
+  const authStates = [useAuthStore.getInitialState(), useAuthStore.getState()];
+  const statuses = authStates.map((state) => state.connectionStatus);
+  const notifications = useNotificationStore.getInitialState();
+  const { showConfirmation, showNotification } = notifications;
+  const cleared: string[] = [];
+  const shown: unknown[][] = [];
+  let onConfirm: (() => void | Promise<void>) | undefined;
+  try {
+    await i18n.changeLanguage('en');
+    for (const state of authStates) state.connectionStatus = 'connected';
+    notifications.showConfirmation = (options) => {
+      onConfirm = options.onConfirm;
+    };
+    notifications.showNotification = (...args) => {
+      shown.push(args);
+    };
+    // A pending claim selects its grant without needing a stored status read.
+    resetGrantOperations.inspect = () =>
+      ({ grantId: grant.id, createdAt: Date.now() }) as ReturnType<
+        typeof resetGrantOperations.inspect
+      >;
+    resetGrantOperations.run = async () => answer;
+    authFilesApi.resetCooldown = (authIndex) => {
+      cleared.push(authIndex);
+      return clear(authIndex);
+    };
+    function Probe() {
+      useClaudeResetGrants(
+        { name: 'claude.json', type: 'claude', authIndex: 'index' },
+        true,
+        false,
+        0,
+        () => {}
+      ).confirm();
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    expect(onConfirm).toBeDefined();
+    await onConfirm!();
+    return { cleared, shown };
+  } finally {
+    resetGrantOperations.run = originals.run;
+    resetGrantOperations.inspect = originals.inspect;
+    authFilesApi.resetCooldown = originals.resetCooldown;
+    authStates.forEach((state, index) => (state.connectionStatus = statuses[index]));
+    Object.assign(notifications, { showConfirmation, showNotification });
+  }
+}
+
+const clearedResponse = async (authIndex: string) =>
+  ({ status: 'ok', auth_index: authIndex }) as Awaited<
+    ReturnType<typeof authFilesApi.resetCooldown>
+  >;
+
+test('a successful reset clears the cooldown once', async () => {
+  const { cleared, shown } = await confirmReset(
+    { code: 'reset', unresolved: false },
+    clearedResponse
+  );
+  expect(cleared).toEqual(['index']);
+  expect(shown).toEqual([[i18n.t('claude_reset.reset'), 'success']]);
+});
+
+test('a failed cooldown clear is reported without failing the reset', async () => {
+  for (const clear of [
+    async (): Promise<never> => {
+      throw new Error('private upstream detail');
+    },
+    () => clearedResponse('other-index'),
+  ]) {
+    const { cleared, shown } = await confirmReset(
+      { code: 'already_used', unresolved: false },
+      clear
+    );
+    expect(cleared).toEqual(['index']);
+    expect(shown).toEqual([[i18n.t('claude_reset.reset_cooldown_failed'), 'error']]);
+  }
+});
+
+test('unresolved and refused claims never clear the cooldown', async () => {
+  for (const answer of [
+    { code: 'rate_limited', unresolved: true },
+    { code: 'already_used', unresolved: true },
+    { code: 'not_limited', unresolved: false },
+  ] as const) {
+    const { cleared, shown } = await confirmReset(answer, clearedResponse);
+    expect(cleared).toEqual([]);
+    expect(shown).toHaveLength(1);
+    expect(shown[0][1]).toBe('error');
   }
 });

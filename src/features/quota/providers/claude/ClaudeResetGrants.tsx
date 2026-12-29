@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useNotificationStore } from '@/stores';
+import { authFilesApi } from '@/services/api';
 import { apiClient } from '@/services/api/client';
 import type { AuthFileItem } from '@/types';
 import { normalizeAuthIndex } from '@/utils/quota';
@@ -131,11 +132,24 @@ export function useClaudeResetGrants(
         try {
           const answer = await resetGrantOperations.run(key, authIndex, selected);
           if (!current()) return;
+          const succeeded =
+            !answer.unresolved && (answer.code === 'reset' || answer.code === 'already_used');
+          if (succeeded) {
+            // CPA keeps its own cooldown, so a settled reset has to clear it as well.
+            try {
+              const result = await authFilesApi.resetCooldown(authIndex);
+              if (!current()) return;
+              if (result.status !== 'ok' || result.auth_index !== authIndex) {
+                throw new Error('Invalid cooldown reset response');
+              }
+            } catch {
+              if (current()) showNotification(t('claude_reset.reset_cooldown_failed'), 'error');
+              return;
+            }
+          }
           showNotification(
             t(`claude_reset.${answer.unresolved ? 'unknown' : answer.code}`),
-            !answer.unresolved && (answer.code === 'reset' || answer.code === 'already_used')
-              ? 'success'
-              : 'error'
+            succeeded ? 'success' : 'error'
           );
         } catch (error: unknown) {
           if (!current()) return;

@@ -2272,6 +2272,7 @@
     "confirm": "Confirm reset",
     "confirm_text": "Spend one reset to clear eligible usage limits for “{{name}}”? This uses a limited reset grant.",
     "reset": "Usage limits reset.",
+    "reset_cooldown_failed": "Reset succeeded, but clearing the cooldown failed. Clear it manually on the Accounts page.",
     "already_used": "This grant was already used.",
     "not_limited": "No reset: the account is not currently limited.",
     "cooldown": "No reset: cooldown is active.",

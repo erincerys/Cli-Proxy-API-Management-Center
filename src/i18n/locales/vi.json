@@ -2278,6 +2278,7 @@
     "confirm": "Xác nhận đặt lại",
     "confirm_text": "Tiêu tốn một lượt đặt lại để xóa giới hạn sử dụng đủ điều kiện cho “{{name}}”? Thao tác này sẽ dùng một quyền đặt lại có hạn.",
     "reset": "Đã đặt lại giới hạn sử dụng.",
+    "reset_cooldown_failed": "Đặt lại thành công nhưng không xóa được thời gian chờ. Hãy xóa thủ công trên trang Tài khoản.",
     "already_used": "Quyền này đã được sử dụng.",
     "not_limited": "Không đặt lại: tài khoản hiện không bị giới hạn.",
     "cooldown": "Không đặt lại: đang trong thời gian cooldown.",
