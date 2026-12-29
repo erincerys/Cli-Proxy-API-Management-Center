@@ -49,6 +49,16 @@ export const resolveQuotaProviderType = (file: AuthFileItem): QuotaProviderType 
     ? 'plugin'
     : (QUOTA_TAB_ORDER.find((type) => QUOTA_FILTER_MAP[type](file)) ?? null);
 
+/** 'all' plus every provider with at least one auth file, enabled or disabled. */
+export function buildVisibleTabIds(files: AuthFileItem[]): string[] {
+  const present = new Set<string>();
+  for (const file of files) {
+    const type = resolveQuotaProviderType({ ...file, disabled: false, status: 'active' });
+    if (type) present.add(type);
+  }
+  return ['all', ...QUOTA_TAB_ORDER.filter((type) => present.has(type))];
+}
+
 /**
  * 把文件列表归类为额度条目：不支持额度或已停用的文件被过滤，
  * 结果按 QUOTA_TAB_ORDER 分组排列（'全部' tab 的卡片顺序即由此决定）。

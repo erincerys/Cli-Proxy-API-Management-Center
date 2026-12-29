@@ -453,6 +453,7 @@
     "missing_auth_index": "认证文件缺少 auth_index",
     "missing_project_id": "Antigravity 凭证缺少 project_id。请重新登录或刷新凭证以发现项目。",
     "empty_models": "暂无额度数据",
+    "no_reading_yet": "暂无读数",
     "plan_label": "套餐",
     "group_gemini_models": "Gemini 模型",
     "group_claude_gpt_models": "Claude 和 GPT 模型",
@@ -1580,6 +1581,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "尚未读取，请点击刷新",
     "search_label": "搜索账号",
     "search_placeholder": "按文件名或邮箱搜索",
     "search_empty_title": "没有匹配的账号",
@@ -1618,6 +1620,7 @@
     "windows_credit_expires": "过期时间",
     "windows_note_weekly": "每条表示一个完整的配额窗口，从开启到重置。同时结束的窗口会争用相同的日期。",
     "windows_note_session": "每条表示一个 5 小时窗口。仅显示有正在计时窗口的凭证，其余保持为空。",
+    "windows_weekly_limit_reached": "已达每周限额",
     "weekday_sun": "日",
     "weekday_mon": "一",
     "weekday_tue": "二",
@@ -2269,10 +2272,12 @@
     "confirm": "确认重置",
     "confirm_text": "确定消耗一次重置，清除“{{name}}”符合条件的用量限制？重置次数有限。",
     "reset": "已重置用量限制。",
+    "reset_cooldown_failed": "重置成功，但清除冷却失败。请在账户页面手动清除。",
     "already_used": "该权益已使用。",
     "not_limited": "未重置：账户当前未达到限制。",
     "cooldown": "未重置：仍在冷却期。",
     "ineligible": "此账户不符合资格。",
+    "ineligible_reason": "此账户不符合资格（{{reason}}）。",
     "unavailable": "重置暂不可用。",
     "rate_limited": "请求过于频繁。",
     "auth_error": "授权被拒绝。"

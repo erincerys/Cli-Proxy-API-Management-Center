@@ -455,6 +455,7 @@
     "missing_auth_index": "인증 파일에 auth_index가 없습니다",
     "missing_project_id": "Antigravity 자격 증명에 project_id가 없습니다. 프로젝트를 찾으려면 다시 로그인하거나 자격 증명을 새로 고침하세요.",
     "empty_models": "사용 가능한 할당량 데이터가 없습니다",
+    "no_reading_yet": "아직 측정값이 없습니다",
     "plan_label": "플랜",
     "group_gemini_models": "Gemini 모델",
     "group_claude_gpt_models": "Claude 및 GPT 모델",
@@ -1582,6 +1583,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "아직 읽지 않았습니다. 새로 고침을 누르세요",
     "search_label": "계정 검색",
     "search_placeholder": "파일명 또는 이메일로 검색",
     "search_empty_title": "일치하는 계정 없음",
@@ -1620,6 +1622,7 @@
     "windows_credit_expires": "만료 일시",
     "windows_note_weekly": "각 막대는 시작된 시점부터 초기화될 때까지의 전체 할당량 윈도우 하나를 나타냅니다. 함께 끝나는 레인은 동일한 날짜를 두고 경쟁합니다.",
     "windows_note_session": "각 막대는 5시간 윈도우 하나를 나타냅니다. 카운트다운 중인 윈도우가 있는 자격 증명만 투영할 수 있으며, 나머지는 임의로 만들어내지 않고 빈 상태로 유지됩니다.",
+    "windows_weekly_limit_reached": "주간 한도 도달",
     "weekday_sun": "일",
     "weekday_mon": "월",
     "weekday_tue": "화",
@@ -2271,10 +2274,12 @@
     "confirm": "초기화 확인",
     "confirm_text": "초기화를 1회 사용하여 “{{name}}”의 대상 사용량 제한을 초기화하시겠습니까? 제한된 초기화 권한이 사용됩니다.",
     "reset": "사용량 제한이 초기화되었습니다.",
+    "reset_cooldown_failed": "초기화에는 성공했지만 쿨다운을 해제하지 못했습니다. 계정 페이지에서 직접 해제하세요.",
     "already_used": "이 권한은 이미 사용되었습니다.",
     "not_limited": "초기화되지 않음: 계정이 현재 제한 상태가 아닙니다.",
     "cooldown": "초기화되지 않음: 쿨다운이 진행 중입니다.",
     "ineligible": "이 계정은 자격 요건을 충족하지 않습니다.",
+    "ineligible_reason": "이 계정은 자격 요건을 충족하지 않습니다({{reason}}).",
     "unavailable": "현재 초기화를 사용할 수 없습니다.",
     "rate_limited": "요청 속도가 제한되었습니다.",
     "auth_error": "인증이 거부되었습니다."

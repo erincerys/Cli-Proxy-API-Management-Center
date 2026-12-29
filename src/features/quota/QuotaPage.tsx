@@ -2,8 +2,8 @@
  * 额度查询页：提供商 tabs + 统一卡网格。
  *
  * 保留的行为契约（重设计不改）：
- * - Pooled overview polls enabled credentials in bounded batches every 30 seconds;
- * - Manual account refresh and Devin auto-load remain available when polling is paused;
+ * - Pooled overview re-reads stored quota numbers from the file list every 30 seconds;
+ * - Providers are queried only by the header and card refresh buttons;
  * - cacheGeneration 会话隔离 + request-id 去重（见 useQuotaBatchLoader）；
  * - 文件列表变化后按 provider 剪枝额度缓存（已删文件不残留）；
  * - useHeaderRefresh 单槽位：本页唯一注册者，全局刷新 = 重取文件列表。
@@ -37,6 +37,7 @@ import {
 } from './constants';
 import {
   buildTabCounts,
+  buildVisibleTabIds,
   canRefreshQuotaAfterList,
   classifyQuotaFiles,
   filterEntriesByTab,
@@ -48,13 +49,11 @@ import {
 import { nextRecoveryMs } from './resetSchedule';
 import { QUOTA_ADAPTERS, getQuotaSetter, type QuotaCardState } from './providers';
 import type { QuotaProviderType } from './providers/types';
-import { useDevinQuotaAutoLoad } from './providers/devin/useDevinQuotaAutoLoad';
 import { useQuotaActions } from './hooks/useQuotaActions';
-import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
+import { startQuotaAutoRefresh, useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import styles from './QuotaPage.module.scss';
 
-const TAB_IDS: string[] = ['all', ...QUOTA_TAB_ORDER];
 const SKELETON_CARD_COUNT = 6;
 
 export function QuotaPage() {
@@ -86,32 +85,36 @@ export function QuotaPage() {
   const sessionGeneration = useQuotaStore((state) => state.cacheGeneration);
   const [filesGeneration, setFilesGeneration] = useState<number | null>(null);
   const listRequestRef = useRef(0);
-  const loadFiles = useCallback(async () => {
-    const requestId = ++listRequestRef.current;
-    if (connectionStatus !== 'connected') {
-      setFiles([]);
-      setFilesGeneration(null);
-      setLoading(false);
-      return;
-    }
-    const isCurrent = () =>
-      requestId === listRequestRef.current &&
-      sessionGeneration === useQuotaStore.getState().cacheGeneration;
-    setLoading(true);
-    setError('');
-    try {
-      const data = await authFilesApi.list();
-      if (!isCurrent()) return;
-      setFiles(data?.files || []);
-      setFilesGeneration(sessionGeneration);
-    } catch (err: unknown) {
-      if (!isCurrent()) return;
-      const message = err instanceof Error ? err.message : t('notification.refresh_failed');
-      setError(message);
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [connectionStatus, sessionGeneration, t]);
+  const loadFiles = useCallback(
+    async (options?: { background?: boolean }) => {
+      const requestId = ++listRequestRef.current;
+      if (connectionStatus !== 'connected') {
+        setFiles([]);
+        setFilesGeneration(null);
+        setLoading(false);
+        return;
+      }
+      const isCurrent = () =>
+        requestId === listRequestRef.current &&
+        sessionGeneration === useQuotaStore.getState().cacheGeneration;
+      if (!options?.background) setLoading(true);
+      setError('');
+      try {
+        const data = await authFilesApi.list();
+        if (!isCurrent()) return;
+        setFiles(data?.files || []);
+        setFilesGeneration(sessionGeneration);
+        setPoolNow(Date.now());
+      } catch (err: unknown) {
+        if (!isCurrent()) return;
+        const message = err instanceof Error ? err.message : t('notification.refresh_failed');
+        setError(message);
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [connectionStatus, sessionGeneration, t]
+  );
 
   useHeaderRefresh(loadFiles);
 
@@ -173,6 +176,16 @@ export function QuotaPage() {
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
+  const visibleTabIds = useMemo<string[]>(() => buildVisibleTabIds(files), [files]);
+
+  useEffect(() => {
+    if (filesGeneration !== sessionGeneration) return;
+    if (tab !== 'all' && !visibleTabIds.includes(tab)) {
+      setTab('all');
+      setPage(1);
+      writeQuotaUiState({ tab: 'all' });
+    }
+  }, [filesGeneration, sessionGeneration, tab, visibleTabIds]);
   const filteredEntries = useMemo(
     () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),
     [entries, tab, search]
@@ -269,8 +282,7 @@ export function QuotaPage() {
     }
   }, [entries, loadQuota, sessionGeneration]);
 
-  // One poll owner. Bounded batches reuse the provider adapters and session guards.
-  const initialPollRef = useRef<number | null>(null);
+  // One poll owner. It only re-reads stored numbers.
   useEffect(() => {
     if (
       !autoRefresh ||
@@ -280,25 +292,8 @@ export function QuotaPage() {
       filesGeneration !== sessionGeneration
     )
       return;
-    if (initialPollRef.current !== sessionGeneration) {
-      initialPollRef.current = sessionGeneration;
-      void refreshPools();
-    }
-    const timer = window.setInterval(() => {
-      void loadFiles();
-      void refreshPools();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [
-    autoRefresh,
-    disableControls,
-    error,
-    filesGeneration,
-    loadFiles,
-    loading,
-    refreshPools,
-    sessionGeneration,
-  ]);
+    return startQuotaAutoRefresh(loadFiles);
+  }, [autoRefresh, disableControls, error, filesGeneration, loadFiles, loading, sessionGeneration]);
 
   const pendingRefreshRef = useRef<number | null>(null);
   const prevLoadingRef = useRef(loading);
@@ -335,17 +330,6 @@ export function QuotaPage() {
       void refreshPools();
     }
   }, [disableControls, error, filesGeneration, loading, refreshPools, sessionGeneration]);
-
-  useDevinQuotaAutoLoad(
-    pageItems,
-    autoRefresh ||
-      disableControls ||
-      loading ||
-      batchLoading ||
-      Boolean(error) ||
-      filesGeneration !== sessionGeneration,
-    loadQuota
-  );
 
   const canUseActions = !disableControls && !loading && filesGeneration === sessionGeneration;
 
@@ -388,7 +372,7 @@ export function QuotaPage() {
         {/* 提供商导航与搜索工具栏分层，避免不同控件争夺视觉焦点。 */}
         <div className={styles.tabsRow} data-reveal>
           <ProviderTabs
-            types={TAB_IDS}
+            types={visibleTabIds}
             counts={tabCounts}
             active={tab}
             resolvedTheme={resolvedTheme}

@@ -455,6 +455,7 @@
     "missing_auth_index": "File xác thực thiếu auth_index",
     "missing_project_id": "Credential Antigravity thiếu project_id. Đăng nhập lại hoặc làm mới credential để xác định project.",
     "empty_models": "Chưa có dữ liệu quota",
+    "no_reading_yet": "chưa có số liệu",
     "plan_label": "Gói",
     "group_gemini_models": "Model Gemini",
     "group_claude_gpt_models": "Model Claude và GPT",
@@ -1538,6 +1539,7 @@
     "precise_save_recovery_required": "Không thể đọc lại kết quả lưu. Đã tạm dừng chỉnh sửa. Lưu lại để khôi phục mốc cơ sở của bản nháp, hoặc tải lại cấu hình."
   },
   "quota_management": {
+    "not_read_yet": "chưa đọc, hãy nhấn làm mới",
     "title": "Quản lý Quota",
     "description": "Theo dõi trạng thái quota OAuth của credential Antigravity, Codex, Claude, Kimi và xAI.",
     "refresh_all_credentials": "Làm mới mọi credential",
@@ -1571,6 +1573,7 @@
     "windows_credit_expires": "Hết hạn",
     "windows_note_weekly": "Mỗi thanh là một cửa sổ quota đầy đủ, vẽ từ lúc mở đến lúc đặt lại. Các làn kết thúc cùng lúc sẽ cạnh tranh cùng ngày.",
     "windows_note_session": "Mỗi thanh là một cửa sổ 5 giờ. Chỉ credential có cửa sổ đang đếm ngược mới được dự báo; các credential khác để trống thay vì bịa đặt.",
+    "windows_weekly_limit_reached": "đã đạt giới hạn tuần",
     "weekday_sun": "CN",
     "weekday_mon": "T2",
     "weekday_tue": "T3",
@@ -2277,10 +2280,12 @@
     "confirm": "Xác nhận đặt lại",
     "confirm_text": "Tiêu tốn một lượt đặt lại để xóa giới hạn sử dụng đủ điều kiện cho “{{name}}”? Thao tác này sẽ dùng một quyền đặt lại có hạn.",
     "reset": "Đã đặt lại giới hạn sử dụng.",
+    "reset_cooldown_failed": "Đặt lại thành công nhưng không xóa được thời gian chờ. Hãy xóa thủ công trên trang Tài khoản.",
     "already_used": "Quyền này đã được sử dụng.",
     "not_limited": "Không đặt lại: tài khoản hiện không bị giới hạn.",
     "cooldown": "Không đặt lại: đang trong thời gian cooldown.",
     "ineligible": "Tài khoản này không đủ điều kiện.",
+    "ineligible_reason": "Tài khoản này không đủ điều kiện ({{reason}}).",
     "unavailable": "Tính năng đặt lại hiện không khả dụng.",
     "rate_limited": "Yêu cầu bị giới hạn tốc độ.",
     "auth_error": "Ủy quyền đã bị từ chối."

@@ -3,11 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useNotificationStore } from '@/stores';
+import { authFilesApi } from '@/services/api';
 import { apiClient } from '@/services/api/client';
-import {
-  AnthropicResetGrantError,
-  type AnthropicResetGrantStatus,
-} from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
 import { normalizeAuthIndex } from '@/utils/quota';
 import {
@@ -17,7 +14,22 @@ import {
   resetGrantFailureMessageKey,
 } from './resetGrantOperations';
 import { selectResetGrant } from './selectResetGrant';
-import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
+import {
+  EMPTY_RESET_GRANT_SNAPSHOT,
+  readResetGrantsForCard,
+  resetGrantReadError,
+  scheduleResetGrantRead,
+  type ResetGrantSnapshot,
+} from './resetGrantReads';
+
+const restoreSnapshot = (authIndex: string | null) =>
+  authIndex ? readResetGrantsForCard.restore(authIndex) : EMPTY_RESET_GRANT_SNAPSHOT;
+
+function readMessageKey({ lastError, lastIneligible, lastIneligibleReason }: ResetGrantSnapshot) {
+  if (lastError) return lastError;
+  if (!lastIneligible) return '';
+  return lastIneligibleReason === null ? 'ineligible' : 'ineligible_reason';
+}
 
 /** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
 export function useClaudeResetGrants(
@@ -37,35 +49,47 @@ export function useClaudeResetGrants(
   const now = useNow();
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const key = JSON.stringify([file.name, authIndex]);
-  const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(null);
+  const [held, setHeld] = useState(() => ({ key, snapshot: restoreSnapshot(authIndex) }));
+  // A card that now stands for another account must not keep the previous one's list.
+  if (held.key !== key) setHeld({ key, snapshot: restoreSnapshot(authIndex) });
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
   const lock = useRef(false);
   const generation = useRef(0);
+  // Survives effect restarts until a read is actually dispatched.
+  const forceNext = useRef(false);
   useEffect(() => {
     const version = ++generation.current;
-    setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
     let cancelled = false;
     const current = () =>
       !cancelled && version === generation.current && session === apiClient.getConnectionRevision();
     const cancelRead = scheduleResetGrantRead(() => {
-      void readResetGrantsForCard(authIndex).then(
+      const force = forceNext.current;
+      forceNext.current = false;
+      void readResetGrantsForCard(authIndex, force).then(
         (result) => {
-          if (current()) {
-            setStatus(result);
-            setMessage('');
-          }
+          if (!current()) return;
+          setHeld(({ snapshot }) => ({
+            key,
+            // Without a stored good read, keep whatever this card already shows.
+            snapshot: result.status
+              ? result
+              : { ...result, status: snapshot.status, readAtMs: snapshot.readAtMs },
+          }));
         },
         (error: unknown) => {
-          if (current()) {
-            setMessage(
-              error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
-                ? 'rate_limited'
-                : 'read_error'
-            );
-          }
+          if (!current()) return;
+          setHeld(({ snapshot }) => ({
+            key,
+            snapshot: {
+              ...snapshot,
+              stale: true,
+              lastError: resetGrantReadError(error),
+              lastIneligible: false,
+              lastIneligibleReason: null,
+            },
+          }));
         }
       );
     }, current);
@@ -76,10 +100,17 @@ export function useClaudeResetGrants(
     };
   }, [authIndex, key, enabled, disabled, sessionActive, session, refreshToken, reload]);
 
+  // Never show one connection's list under another.
+  const snapshot =
+    session === apiClient.getConnectionRevision() ? held.snapshot : EMPTY_RESET_GRANT_SNAPSHOT;
+  const { status, readAtMs, stale } = snapshot;
+  const readMessage = readMessageKey(snapshot);
   const operation = resetGrantOperations.inspect(key);
   const pending = operation && !operation.code ? operation : undefined;
   const expired = Boolean(pending && now - pending.createdAt >= RETRY_WINDOW_MS);
-  const selected = pending?.grantId ?? (status ? selectResetGrant(status, now)?.id : undefined);
+  // A stale list cannot start a spend; retrying an unresolved claim does not depend on it.
+  const selected =
+    pending?.grantId ?? (status && !stale ? selectResetGrant(status, now)?.id : undefined);
   const blocked = disabled || !sessionActive || !authIndex || busy || expired || !selected;
   const confirm = () => {
     if (blocked || lock.current || !selected || !authIndex) return;
@@ -101,11 +132,24 @@ export function useClaudeResetGrants(
         try {
           const answer = await resetGrantOperations.run(key, authIndex, selected);
           if (!current()) return;
+          const succeeded =
+            !answer.unresolved && (answer.code === 'reset' || answer.code === 'already_used');
+          if (succeeded) {
+            // CPA keeps its own cooldown, so a settled reset has to clear it as well.
+            try {
+              const result = await authFilesApi.resetCooldown(authIndex);
+              if (!current()) return;
+              if (result.status !== 'ok' || result.auth_index !== authIndex) {
+                throw new Error('Invalid cooldown reset response');
+              }
+            } catch {
+              if (current()) showNotification(t('claude_reset.reset_cooldown_failed'), 'error');
+              return;
+            }
+          }
           showNotification(
             t(`claude_reset.${answer.unresolved ? 'unknown' : answer.code}`),
-            !answer.unresolved && (answer.code === 'reset' || answer.code === 'already_used')
-              ? 'success'
-              : 'error'
+            succeeded ? 'success' : 'error'
           );
         } catch (error: unknown) {
           if (!current()) return;
@@ -126,11 +170,17 @@ export function useClaudeResetGrants(
           // A concurrent page-wide refresh can invalidate this read generation.
           // Release the local lock regardless, but never refresh a replacement account.
           setBusy(false);
+          forceNext.current = true;
           setReload((value) => value + 1);
           if (current()) onRefresh();
         }
       },
     });
+  };
+  /** The card's own refresh button: its grant read skips the cooldown. */
+  const refresh = () => {
+    forceNext.current = true;
+    onRefresh();
   };
   return {
     count: status?.grants.reduce((sum, grant) => sum + grant.resetsLeft, 0) ?? null,
@@ -138,7 +188,12 @@ export function useClaudeResetGrants(
     busy,
     blocked,
     confirm,
-    message: pending ? (expired ? 'expired' : 'unknown') : message,
+    refresh,
+    stale,
+    readAtMs,
+    readMessage,
+    ineligibleReason: snapshot.lastIneligibleReason,
+    message: pending ? (expired ? 'expired' : 'unknown') : readMessage,
     buttonLabel: pending ? 'retry' : 'use',
   };
 }

@@ -14,7 +14,12 @@ import { captureQuotaCacheGeneration, commitIfQuotaCacheCurrent } from '@/stores
 import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import type { QuotaFileEntry } from '../logic';
-import { QUOTA_ADAPTERS, getQuotaSetter, type QuotaCardState } from '../providers';
+import {
+  QUOTA_ADAPTERS,
+  getQuotaSetter,
+  type QuotaAdapter,
+  type QuotaCardState,
+} from '../providers';
 import { enrichQuotaInBackground } from '../quotaEnrichment';
 import type { QuotaProviderType } from '../providers/types';
 
@@ -26,6 +31,64 @@ interface BatchFetchResult {
   error?: string;
   errorStatus?: number;
 }
+
+const AUTO_REFRESH_MS = 30_000;
+
+/** Re-read the stored numbers on a timer. Never calls a provider. */
+export function startQuotaAutoRefresh(
+  loadFiles: (options: { background: boolean }) => unknown
+): () => void {
+  const timer = window.setInterval(() => void loadFiles({ background: true }), AUTO_REFRESH_MS);
+  return () => window.clearInterval(timer);
+}
+
+/** Whether a card state holds anything worth keeping on screen. */
+export function hasQuotaData(quota: QuotaCardState | undefined): boolean {
+  if (!quota) return false;
+  const fields = quota as unknown as Record<string, unknown>;
+  const lists = ['windows', 'rows', 'groups', 'summary', 'dollarWindows', 'rateLimitResetCredits'];
+  const values = [
+    'billing',
+    'data',
+    'subscription',
+    'plan',
+    'planType',
+    'planEndMs',
+    'extraUsage',
+    'creditBalance',
+    'creditsUnlimited',
+    'subscriptionActiveUntil',
+    'rateLimitResetCreditsAvailableCount',
+  ];
+  return (
+    lists.some((key) => Array.isArray(fields[key]) && fields[key].length > 0) ||
+    values.some((key) => Boolean(fields[key]) || fields[key] === 0)
+  );
+}
+
+/** Loading state that keeps the previous numbers on screen. */
+export const buildRefreshingQuotaState = (
+  adapter: QuotaAdapter,
+  previous: QuotaCardState | undefined
+): QuotaCardState => ({ ...(previous ?? adapter.buildLoadingState()), status: 'loading' });
+
+/** Error state that keeps the previous numbers, marked stale. */
+export const buildFailedQuotaState = (
+  adapter: QuotaAdapter,
+  previous: QuotaCardState | undefined,
+  message: string,
+  errorStatus?: number
+): QuotaCardState => {
+  if (!previous || !hasQuotaData(previous)) return adapter.buildErrorState(message, errorStatus);
+  const retained: QuotaCardState & { stale: boolean } = {
+    ...previous,
+    status: 'error',
+    error: message,
+    errorStatus,
+    stale: true,
+  };
+  return retained;
+};
 
 export function useQuotaBatchLoader() {
   const { t } = useTranslation();
@@ -60,10 +123,7 @@ export function useQuotaBatchLoader() {
                 const nextState = { ...prev };
                 entries.forEach(({ file }) => {
                   const key = getQuotaCacheKey(file);
-                  nextState[key] = {
-                    ...(prev[key] ?? adapter.buildLoadingState()),
-                    status: 'loading',
-                  };
+                  nextState[key] = buildRefreshingQuotaState(adapter, prev[key]);
                 });
                 return nextState;
               });
@@ -100,7 +160,9 @@ export function useQuotaBatchLoader() {
                     nextState[result.cacheKey] =
                       result.status === 'success'
                         ? adapter.buildSuccessState(result.data)
-                        : adapter.buildErrorState(
+                        : buildFailedQuotaState(
+                            adapter,
+                            prev[result.cacheKey],
                             result.error || t('common.unknown_error'),
                             result.errorStatus
                           );

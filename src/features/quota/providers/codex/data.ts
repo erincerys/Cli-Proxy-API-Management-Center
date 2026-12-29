@@ -61,6 +61,7 @@ export type CodexQuotaData = {
   rateLimitResetCredits: CodexRateLimitResetCredit[];
   rateLimitResetCreditsError: string;
   windows: CodexQuotaWindow[];
+  observedAt: string;
 };
 
 export const buildCodexQuotaWindows = (
@@ -474,6 +475,7 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
     rateLimitResetCredits: resetCreditsData.credits,
     rateLimitResetCreditsError: resetCreditsData.error,
     windows,
+    observedAt: new Date().toISOString(),
   };
 };
 
@@ -557,6 +559,7 @@ export const CODEX_CONFIG: QuotaProviderData<CodexQuotaState, CodexQuotaData> = 
   buildSuccessState: (data) => ({
     status: 'success',
     windows: data.windows,
+    observedAt: data.observedAt,
     planType: data.planType,
     subscriptionActiveUntil: data.subscriptionActiveUntil,
     creditBalance: data.creditBalance,

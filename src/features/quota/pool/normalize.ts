@@ -1,6 +1,7 @@
 import type {
   ClaudeQuotaState,
   CodexQuotaState,
+  CodexQuotaWindow,
   DevinQuotaState,
   MetaQuotaState,
   KimiQuotaState,
@@ -9,9 +10,64 @@ import type {
 } from '@/types';
 import { readPassiveQuotaWindows } from '@/services/api/quotaSignals';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
+import { formatInstantShort } from '@/utils/quota/relativeTime';
+import { parseIsoToMs } from '@/utils/quota/resetInstants';
 import type { QuotaFileEntry } from '../logic';
 import type { QuotaCardState } from '../providers';
 import { DAY, HOUR, clamp, type PoolAccount, type PoolWindow } from './model';
+
+/** ISO string or epoch ms. */
+export function parseQuotaTimestamp(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  return parseIsoToMs(value);
+}
+
+/** An undated stored reading never displaces a fetched one. */
+export const shouldUseStoredQuota = (storedMs: number | null, fetchedMs: number | null): boolean =>
+  storedMs !== null && (fetchedMs === null || storedMs > fetchedMs);
+
+const readStoredObservedAt = (quota: unknown): number | null => {
+  if (!quota || typeof quota !== 'object') return null;
+  const fields = quota as Record<string, unknown>;
+  return parseQuotaTimestamp(fields.observed_at) ?? parseQuotaTimestamp(fields.observedAt);
+};
+
+/**
+ * Claude/Codex windows to show: the newer of the stored and the fetched reading.
+ * A newer stored reading replaces only the windows it carries.
+ */
+export function resolveQuotaReading(
+  entry: QuotaFileEntry,
+  quota: QuotaCardState | undefined
+): { windows: CodexQuotaWindow[]; observedAtMs: number | null } {
+  const state = quota as ClaudeQuotaState | CodexQuotaState | undefined;
+  const fetched: CodexQuotaWindow[] = state?.windows ?? [];
+  const fetchedMs = parseQuotaTimestamp(state?.observedAt);
+  const stored = readPassiveQuotaWindows(entry.file.quota, entry.type).map((window) => ({
+    ...window,
+    label: window.id,
+    resetLabel: window.resetAtMs === null ? '-' : formatInstantShort(window.resetAtMs),
+  }));
+  const storedMs = readStoredObservedAt(entry.file.quota);
+  if (!stored.length) return { windows: fetched, observedAtMs: fetchedMs };
+  if (!fetched.length) return { windows: stored, observedAtMs: storedMs };
+  if (!shouldUseStoredQuota(storedMs, fetchedMs)) {
+    return { windows: fetched, observedAtMs: fetchedMs };
+  }
+  const byId = new Map(stored.map((window) => [window.id, window]));
+  return {
+    windows: [
+      ...fetched.map((window) => {
+        const newer = byId.get(window.id);
+        if (!newer) return window;
+        const { usedPercent, resetAtMs, periodHours, resetLabel } = newer;
+        return { ...window, usedPercent, resetAtMs, periodHours, resetLabel };
+      }),
+      ...stored.filter((window) => !fetched.some((known) => known.id === window.id)),
+    ],
+    observedAtMs: storedMs,
+  };
+}
 
 export function normalizeAccount(
   entry: QuotaFileEntry,
@@ -41,26 +97,22 @@ export function normalizeAccount(
       repeatMs: hours && hours * HOUR >= DAY ? hours * HOUR : undefined,
     });
   };
-  if (
-    quota &&
-    (quota.status === 'success' || quota.status === 'loading') &&
-    !('stale' in quota && quota.stale)
-  ) {
-    if (entry.type === 'claude' || entry.type === 'codex') {
-      const source = quota as ClaudeQuotaState | CodexQuotaState;
-      source.windows
-        .filter((w) =>
-          [
-            'five-hour',
-            'seven-day',
-            'weekly',
-            ...(entry.type === 'codex' ? ['monthly'] : []),
-          ].includes(w.id)
-        )
-        .forEach((w) =>
-          add(w.id, w.usedPercent == null ? null : 100 - w.usedPercent, w.resetAtMs, w.periodHours)
-        );
-    } else if (entry.type === 'devin') {
+  // Windows retained through a failed refresh still count.
+  if (entry.type === 'claude' || entry.type === 'codex') {
+    resolveQuotaReading(entry, quota)
+      .windows.filter((w) =>
+        [
+          'five-hour',
+          'seven-day',
+          'weekly',
+          ...(entry.type === 'codex' ? ['monthly'] : []),
+        ].includes(w.id)
+      )
+      .forEach((w) =>
+        add(w.id, w.usedPercent == null ? null : 100 - w.usedPercent, w.resetAtMs, w.periodHours)
+      );
+  } else if (quota) {
+    if (entry.type === 'devin') {
       (quota as DevinQuotaState).windows.forEach((w) =>
         add(w.id, w.remainingPercent, w.resetAtMs, w.periodHours)
       );
@@ -100,10 +152,11 @@ export function normalizeAccount(
         );
     }
   }
-  if (!windows.length) {
-    readPassiveQuotaWindows(entry.file.quota, entry.type).forEach((w) =>
-      add(w.id, 100 - w.usedPercent, w.resetAtMs, w.periodHours)
-    );
+  // Without its weekly window a Claude account's usable capacity is unknown.
+  if (entry.type === 'claude') {
+    const hasFiveHour = windows.some((w) => w.id === 'five-hour');
+    const hasWeekly = windows.some((w) => w.id === 'seven-day');
+    if (hasFiveHour && !hasWeekly) windows.length = 0;
   }
   const snapshot = entry.file.cooldownSnapshot;
   const credentialCooldowns = (snapshot?.records ?? []).filter(

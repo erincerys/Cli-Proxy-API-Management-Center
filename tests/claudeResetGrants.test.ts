@@ -1,6 +1,12 @@
 import { selectResetGrant } from '../src/features/quota/providers/claude/selectResetGrant';
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import i18n from '../src/i18n';
+import { resetGrantStorageKey } from '../src/features/quota/providers/claude/resetGrantReads';
+import { useAuthStore } from '../src/stores/useAuthStore';
 import {
   anthropicResetGrantBlocker,
   claimClaudeResetGrant,
@@ -18,7 +24,11 @@ import {
   ResetGrantPreflightError,
   resetGrantFailureMessageKey,
   RETRY_WINDOW_MS,
+  resetGrantOperations,
 } from '../src/features/quota/providers/claude/resetGrantOperations';
+import { useClaudeResetGrants } from '../src/features/quota/providers/claude/ClaudeResetGrants';
+import { authFilesApi } from '../src/services/api';
+import { useNotificationStore } from '../src/stores';
 
 const organization = '11111111-2222-3333-4444-555555555555';
 const grant = { id: 'test-grant', resets_total: 2, resets_left: 2, usable_now: true };
@@ -428,7 +438,8 @@ test('card selection prefers usable recommendation and has deterministic fallbac
 test('Claude card uses Codex count and action styles and shared confirmation, not a grant dialog', async () => {
   const card = await Bun.file('src/features/quota/components/QuotaCard.tsx').text();
   const hook = await Bun.file('src/features/quota/providers/claude/ClaudeResetGrants.tsx').text();
-  expect(card).toContain('quotaClasses.codexPlanValue}>{claudeReset.count');
+  expect(card).toContain('quotaClasses.codexPlanValue');
+  expect(card).toContain("{claudeReset.count ?? '--'}");
   expect(card).toContain('disabled={claudeReset.blocked}');
   expect(card).toContain('onClick={claudeReset.confirm}');
   expect(hook).toContain('showConfirmation({');
@@ -451,4 +462,173 @@ test('account reads map upstream 429 to a sanitized typed rate-limit failure', a
     });
   }
   expect(calls).toBe(2); // Neither read retries.
+});
+
+test('a restored stale count is muted, explained, and cannot start a spend', async () => {
+  // Bun resolves CSS Modules to path strings; echo class names so the card can render.
+  for (const name of ['QuotaCard', 'QuotaBody']) {
+    mock.module(
+      join(import.meta.dir, `../src/features/quota/components/${name}.module.scss`),
+      () => ({
+        default: new Proxy(
+          {},
+          {
+            get: (_, key) => (typeof key === 'string' ? key : undefined),
+            has: () => true,
+            getOwnPropertyDescriptor: (_, key) => ({ configurable: true, value: key }),
+          }
+        ),
+      })
+    );
+  }
+  const { QuotaCard } = await import('../src/features/quota/components/QuotaCard');
+  await i18n.changeLanguage('en');
+  const { apiBase, managementKey } = useAuthStore.getState();
+  const entry = {
+    status: status(),
+    readAtMs: 1,
+    lastAttemptAtMs: 2,
+    lastError: null,
+    lastIneligible: true,
+    lastIneligibleReason: 'cli_version',
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) =>
+        key === resetGrantStorageKey(apiBase, managementKey)
+          ? JSON.stringify({ index: entry })
+          : null,
+      setItem: () => {},
+    },
+  });
+  try {
+    const markup = renderToStaticMarkup(
+      createElement(QuotaCard, {
+        entry: {
+          type: 'claude',
+          file: { name: 'claude.json', type: 'claude', authIndex: 'index' },
+        },
+        quota: {
+          status: 'success',
+          windows: [{ id: 'five-hour', label: '5h', usedPercent: 100, resetLabel: '' }],
+        },
+        resolvedTheme: 'light',
+        canRefresh: true,
+        resetting: false,
+        onRefresh: () => {},
+        onReset: () => {},
+      })
+    );
+    expect(markup).toContain('<span class="codexPlanLabel">2</span>');
+    expect(markup).toContain('This account is not eligible (cli_version).');
+    expect(markup.match(/not eligible/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*title="Reset limits"/);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+type ResetAnswer = Awaited<ReturnType<typeof resetGrantOperations.run>>;
+
+/** Drives the hook's confirmation handler and records its side effects. */
+async function confirmReset(answer: ResetAnswer, clear: typeof authFilesApi.resetCooldown) {
+  const originals = {
+    run: resetGrantOperations.run,
+    inspect: resetGrantOperations.inspect,
+    resetCooldown: authFilesApi.resetCooldown,
+  };
+  // Static rendering reads zustand's initial state; the handler reads the live one.
+  const authStates = [useAuthStore.getInitialState(), useAuthStore.getState()];
+  const statuses = authStates.map((state) => state.connectionStatus);
+  const notifications = useNotificationStore.getInitialState();
+  const { showConfirmation, showNotification } = notifications;
+  const cleared: string[] = [];
+  const shown: unknown[][] = [];
+  let onConfirm: (() => void | Promise<void>) | undefined;
+  try {
+    await i18n.changeLanguage('en');
+    for (const state of authStates) state.connectionStatus = 'connected';
+    notifications.showConfirmation = (options) => {
+      onConfirm = options.onConfirm;
+    };
+    notifications.showNotification = (...args) => {
+      shown.push(args);
+    };
+    // A pending claim selects its grant without needing a stored status read.
+    resetGrantOperations.inspect = () =>
+      ({ grantId: grant.id, createdAt: Date.now() }) as ReturnType<
+        typeof resetGrantOperations.inspect
+      >;
+    resetGrantOperations.run = async () => answer;
+    authFilesApi.resetCooldown = (authIndex) => {
+      cleared.push(authIndex);
+      return clear(authIndex);
+    };
+    function Probe() {
+      useClaudeResetGrants(
+        { name: 'claude.json', type: 'claude', authIndex: 'index' },
+        true,
+        false,
+        0,
+        () => {}
+      ).confirm();
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    expect(onConfirm).toBeDefined();
+    await onConfirm!();
+    return { cleared, shown };
+  } finally {
+    resetGrantOperations.run = originals.run;
+    resetGrantOperations.inspect = originals.inspect;
+    authFilesApi.resetCooldown = originals.resetCooldown;
+    authStates.forEach((state, index) => (state.connectionStatus = statuses[index]));
+    Object.assign(notifications, { showConfirmation, showNotification });
+  }
+}
+
+const clearedResponse = async (authIndex: string) =>
+  ({ status: 'ok', auth_index: authIndex }) as Awaited<
+    ReturnType<typeof authFilesApi.resetCooldown>
+  >;
+
+test('a successful reset clears the cooldown once', async () => {
+  const { cleared, shown } = await confirmReset(
+    { code: 'reset', unresolved: false },
+    clearedResponse
+  );
+  expect(cleared).toEqual(['index']);
+  expect(shown).toEqual([[i18n.t('claude_reset.reset'), 'success']]);
+});
+
+test('a failed cooldown clear is reported without failing the reset', async () => {
+  for (const clear of [
+    async (): Promise<never> => {
+      throw new Error('private upstream detail');
+    },
+    () => clearedResponse('other-index'),
+  ]) {
+    const { cleared, shown } = await confirmReset(
+      { code: 'already_used', unresolved: false },
+      clear
+    );
+    expect(cleared).toEqual(['index']);
+    expect(shown).toEqual([[i18n.t('claude_reset.reset_cooldown_failed'), 'error']]);
+  }
+});
+
+test('unresolved and refused claims never clear the cooldown', async () => {
+  for (const answer of [
+    { code: 'rate_limited', unresolved: true },
+    { code: 'already_used', unresolved: true },
+    { code: 'not_limited', unresolved: false },
+  ] as const) {
+    const { cleared, shown } = await confirmReset(answer, clearedResponse);
+    expect(cleared).toEqual([]);
+    expect(shown).toHaveLength(1);
+    expect(shown[0][1]).toBe('error');
+  }
 });

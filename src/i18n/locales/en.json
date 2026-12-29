@@ -455,6 +455,7 @@
     "missing_auth_index": "Auth file missing auth_index",
     "missing_project_id": "Antigravity credential missing project_id. Re-login or refresh the credential to discover the project.",
     "empty_models": "No quota data available",
+    "no_reading_yet": "no reading yet",
     "plan_label": "Plan",
     "group_gemini_models": "Gemini models",
     "group_claude_gpt_models": "Claude and GPT models",
@@ -1582,6 +1583,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "not read yet, press refresh",
     "search_label": "Search accounts",
     "search_placeholder": "Search by filename or email",
     "search_empty_title": "No matching accounts",
@@ -1620,6 +1622,7 @@
     "windows_credit_expires": "Expires",
     "windows_note_weekly": "Each bar is one full quota window, drawn from when it opened to when it resets. Lanes ending together compete for the same days.",
     "windows_note_session": "Each bar is one 5-hour window. Only credentials with a window counting down can be projected; the rest stay empty rather than invented.",
+    "windows_weekly_limit_reached": "weekly limit reached",
     "weekday_sun": "Sun",
     "weekday_mon": "Mon",
     "weekday_tue": "Tue",
@@ -2271,10 +2274,12 @@
     "confirm": "Confirm reset",
     "confirm_text": "Spend one reset to clear eligible usage limits for “{{name}}”? This uses a limited reset grant.",
     "reset": "Usage limits reset.",
+    "reset_cooldown_failed": "Reset succeeded, but clearing the cooldown failed. Clear it manually on the Accounts page.",
     "already_used": "This grant was already used.",
     "not_limited": "No reset: the account is not currently limited.",
     "cooldown": "No reset: cooldown is active.",
     "ineligible": "This account is not eligible.",
+    "ineligible_reason": "This account is not eligible ({{reason}}).",
     "unavailable": "Resets are currently unavailable.",
     "rate_limited": "Request rate limited.",
     "auth_error": "Authorization was refused."
