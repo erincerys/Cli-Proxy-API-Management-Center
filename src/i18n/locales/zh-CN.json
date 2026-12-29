@@ -2274,6 +2274,7 @@
     "not_limited": "未重置：账户当前未达到限制。",
     "cooldown": "未重置：仍在冷却期。",
     "ineligible": "此账户不符合资格。",
+    "ineligible_reason": "此账户不符合资格（{{reason}}）。",
     "unavailable": "重置暂不可用。",
     "rate_limited": "请求过于频繁。",
     "auth_error": "授权被拒绝。"

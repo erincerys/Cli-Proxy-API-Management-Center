@@ -2276,6 +2276,7 @@
     "not_limited": "초기화되지 않음: 계정이 현재 제한 상태가 아닙니다.",
     "cooldown": "초기화되지 않음: 쿨다운이 진행 중입니다.",
     "ineligible": "이 계정은 자격 요건을 충족하지 않습니다.",
+    "ineligible_reason": "이 계정은 자격 요건을 충족하지 않습니다({{reason}}).",
     "unavailable": "현재 초기화를 사용할 수 없습니다.",
     "rate_limited": "요청 속도가 제한되었습니다.",
     "auth_error": "인증이 거부되었습니다."

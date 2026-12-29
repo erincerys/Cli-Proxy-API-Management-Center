@@ -120,13 +120,24 @@ export function QuotaCard(props: QuotaCardProps) {
   const claudePlanItems = showClaudeReset ? (
     <span className={quotaClasses.codexPlanItem}>
       <span className={quotaClasses.codexPlanLabel}>{t('claude_reset.remaining')}</span>
-      <span className={quotaClasses.codexPlanValue}>{claudeReset.count ?? '--'}</span>
+      <span
+        className={claudeReset.stale ? quotaClasses.codexPlanLabel : quotaClasses.codexPlanValue}
+      >
+        {claudeReset.count ?? '--'}
+      </span>
+      {claudeReset.stale && (
+        <span role="status" className={quotaClasses.codexResetCreditsError}>
+          {t(`claude_reset.${claudeReset.readMessage}`, {
+            reason: claudeReset.ineligibleReason,
+          })}
+        </span>
+      )}
     </span>
   ) : undefined;
   const claudeAfterPlan = showClaudeReset ? (
     <>
       <ClaudeResetGrantDetails grants={claudeReset.grants} classes={quotaClasses} />
-      {claudeReset.message && (
+      {claudeReset.message && claudeReset.message !== claudeReset.readMessage && (
         <div role="status" className={quotaClasses.codexResetCreditsError}>
           {t(`claude_reset.${claudeReset.message}`)}
         </div>
@@ -202,7 +213,7 @@ export function QuotaCard(props: QuotaCardProps) {
           <button
             type="button"
             className={styles.idleBody}
-            onClick={onRefresh}
+            onClick={claudeReset.refresh}
             disabled={!canRefresh}
           >
             <IconRefreshCw size={15} aria-hidden="true" className={styles.idleGlyph} />
@@ -255,7 +266,7 @@ export function QuotaCard(props: QuotaCardProps) {
           <button
             type="button"
             className={styles.actionPill}
-            onClick={onRefresh}
+            onClick={claudeReset.refresh}
             disabled={isQuotaRefreshDisabled(canRefresh, loading, resetting || claudeReset.busy)}
             title={t('auth_files.quota_refresh_hint')}
           >

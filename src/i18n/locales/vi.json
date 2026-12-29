@@ -2282,6 +2282,7 @@
     "not_limited": "Không đặt lại: tài khoản hiện không bị giới hạn.",
     "cooldown": "Không đặt lại: đang trong thời gian cooldown.",
     "ineligible": "Tài khoản này không đủ điều kiện.",
+    "ineligible_reason": "Tài khoản này không đủ điều kiện ({{reason}}).",
     "unavailable": "Tính năng đặt lại hiện không khả dụng.",
     "rate_limited": "Yêu cầu bị giới hạn tốc độ.",
     "auth_error": "Ủy quyền đã bị từ chối."

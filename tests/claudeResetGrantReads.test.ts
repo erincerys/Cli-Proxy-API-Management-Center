@@ -1,10 +1,16 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   createResetGrantReader,
+  resetGrantStorageKey,
   scheduleResetGrantRead,
+  RESET_GRANT_CACHE_TTL_MS,
   RESET_GRANT_READ_DELAY_MS,
 } from '../src/features/quota/providers/claude/resetGrantReads';
-import type { AnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
+import {
+  AnthropicResetGrantError,
+  type AnthropicResetGrant,
+  type AnthropicResetGrantStatus,
+} from '../src/services/api/claudeResetGrants';
 
 const status: AnthropicResetGrantStatus = {
   eligible: false,
@@ -52,7 +58,7 @@ test('waits 2000ms; cleanup cancels and stale sessions cannot dispatch', async (
   }
 });
 
-test('shares concurrent credential reads only within a session and never caches results', async () => {
+test('shares concurrent credential reads only within a session', async () => {
   let revision = 1;
   const requests: ReturnType<typeof deferred>[] = [];
   const read = createResetGrantReader({
@@ -78,14 +84,14 @@ test('shares concurrent credential reads only within a session and never caches 
   requests[1].resolve(status);
   expect(await otherResult).toMatchObject({ message: 'session' });
   requests[2].resolve(status);
-  expect(await fresh).toBe(status);
+  expect(await fresh).toMatchObject({ lastIneligible: true, status: null });
   const next = read('a');
   expect(requests).toHaveLength(4);
   requests[3].resolve(status);
   await next;
 });
 
-test('failed reads are released without automatic retry', async () => {
+test('without storage, failed reads are released without automatic retry', async () => {
   let calls = 0;
   const read = createResetGrantReader({
     revision: () => 1,
@@ -98,4 +104,185 @@ test('failed reads are released without automatic retry', async () => {
   expect(calls).toBe(1);
   await expect(read('a')).rejects.toThrow('rate limited');
   expect(calls).toBe(2);
+});
+
+describe('persisted reset grants', () => {
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const memory = new Map<string, string>();
+  beforeAll(() => {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => memory.set(key, value),
+      },
+    });
+  });
+  afterAll(() => {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  beforeEach(() => memory.clear());
+
+  const START = Date.parse('2026-06-01T00:00:00Z');
+  const grant = (id: string, endsAt: string | null): AnthropicResetGrant => ({
+    id,
+    label: id,
+    resetsTotal: 1,
+    resetsLeft: 1,
+    startsAt: null,
+    endsAt,
+    clears: [],
+    paused: false,
+    usableNow: true,
+    useRequiresLimit: false,
+    percentUsed: {},
+  });
+  const eligible = (...grants: AnthropicResetGrant[]): AnthropicResetGrantStatus => ({
+    ...status,
+    eligible: true,
+    grants,
+  });
+  const ids = (answer: { status: AnthropicResetGrantStatus | null }) =>
+    answer.status?.grants.map((item) => item.id) ?? null;
+
+  function setup() {
+    const h = {
+      now: START,
+      calls: 0,
+      answer: async () => eligible(grant('kept', null)),
+    };
+    const deps = {
+      revision: () => 1,
+      now: () => h.now,
+      storageKey: () => 'key',
+      read: () => {
+        h.calls += 1;
+        return h.answer();
+      },
+    };
+    return Object.assign(h, { deps, read: createResetGrantReader(deps) });
+  }
+
+  test('a read error keeps the cached list and marks it stale', async () => {
+    for (const [failure, code] of [
+      [new AnthropicResetGrantError('rate_limited'), 'rate_limited'],
+      [new AnthropicResetGrantError('upstream'), 'read_error'],
+    ] as const) {
+      memory.clear();
+      const h = setup();
+      await h.read('a');
+      h.now += 1000;
+      h.answer = async () => {
+        throw failure;
+      };
+      await expect(h.read('a', true)).rejects.toBe(failure);
+      const cached = await h.read('a');
+      expect(h.calls).toBe(2); // The failure starts its own cooldown.
+      expect(cached).toMatchObject({ stale: true, lastError: code, readAtMs: START });
+      expect(ids(cached)).toEqual(['kept']);
+    }
+  });
+
+  test('an ineligible answer keeps the cached list and surfaces the reason', async () => {
+    const h = setup();
+    await h.read('a');
+    h.now += 1000;
+    h.answer = async () => ({ ...status, ineligibleReason: 'cli_version' });
+    const answer = await h.read('a', true);
+    expect(answer).toMatchObject({
+      stale: true,
+      lastIneligible: true,
+      lastIneligibleReason: 'cli_version',
+      readAtMs: START,
+    });
+    expect(ids(answer)).toEqual(['kept']);
+    expect(await h.read('a')).toEqual(answer);
+    expect(h.calls).toBe(2);
+  });
+
+  test('a first answer that fails or is ineligible is throttled too', async () => {
+    const h = setup();
+    h.answer = async () => status;
+    await h.read('ineligible');
+    h.answer = async () => {
+      throw new Error('down');
+    };
+    await expect(h.read('failed')).rejects.toThrow('down');
+    for (const authIndex of ['ineligible', 'failed']) {
+      expect(await h.read(authIndex)).toMatchObject({
+        status: null,
+        readAtMs: null,
+        stale: true,
+      });
+    }
+    expect(h.calls).toBe(2);
+  });
+
+  test('an eligible empty answer clears the cached list', async () => {
+    const h = setup();
+    await h.read('a');
+    h.answer = async () => eligible();
+    expect(ids(await h.read('a', true))).toEqual([]);
+    expect(ids(h.read.restore('a'))).toEqual([]);
+  });
+
+  test('expired grants are dropped on read and on restore', async () => {
+    const h = setup();
+    h.answer = async () =>
+      eligible(
+        grant('expired', new Date(START).toISOString()),
+        grant('later', new Date(START + 60_000).toISOString()),
+        grant('open', null)
+      );
+    expect(ids(await h.read('a'))).toEqual(['later', 'open']);
+    h.now += 60_000;
+    expect(ids(h.read.restore('a'))).toEqual(['open']);
+    expect(ids(await h.read('a'))).toEqual(['open']);
+    expect(h.calls).toBe(1);
+  });
+
+  test('background reads wait out the cooldown, across reloads; manual reads do not', async () => {
+    const h = setup();
+    await h.read('a');
+    h.now += RESET_GRANT_CACHE_TTL_MS - 1;
+    const reloaded = createResetGrantReader(h.deps);
+    expect(ids(await reloaded('a'))).toEqual(['kept']);
+    expect(h.calls).toBe(1);
+    await reloaded('a', true);
+    expect(h.calls).toBe(2);
+    h.now += RESET_GRANT_CACHE_TTL_MS;
+    await reloaded('a');
+    expect(h.calls).toBe(3);
+  });
+
+  test('a superseded read cannot overwrite the manual answer', async () => {
+    const h = setup();
+    const slow = deferred();
+    h.answer = () => slow.promise;
+    const background = h.read('a');
+    h.answer = async () => eligible(grant('newer', null));
+    await h.read('a', true);
+    slow.resolve(eligible(grant('older', null)));
+    await background;
+    expect(ids(h.read.restore('a'))).toEqual(['newer']);
+  });
+
+  test('unreadable storage is ignored', async () => {
+    for (const value of ['not json', '[]', '{"a":{"status":{"grants":null}}}']) {
+      memory.set('key', value);
+      const h = setup();
+      expect(h.read.restore('a').status).toBeNull();
+      expect(ids(await h.read('a'))).toEqual(['kept']);
+    }
+  });
+
+  test('the storage key is scoped to the server and the management key', () => {
+    const key = resetGrantStorageKey('https://one.invalid', 'secret');
+    expect(key).toStartWith('prox.claude-reset-grants.v1.');
+    expect(key).not.toContain('secret');
+    expect(resetGrantStorageKey('https://one.invalid', 'secret')).toBe(key);
+    expect(resetGrantStorageKey('https://two.invalid', 'secret')).not.toBe(key);
+    expect(resetGrantStorageKey('https://one.invalid', 'other')).not.toBe(key);
+  });
 });

@@ -1,6 +1,12 @@
 import { selectResetGrant } from '../src/features/quota/providers/claude/selectResetGrant';
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import i18n from '../src/i18n';
+import { resetGrantStorageKey } from '../src/features/quota/providers/claude/resetGrantReads';
+import { useAuthStore } from '../src/stores/useAuthStore';
 import {
   anthropicResetGrantBlocker,
   claimClaudeResetGrant,
@@ -428,7 +434,8 @@ test('card selection prefers usable recommendation and has deterministic fallbac
 test('Claude card uses Codex count and action styles and shared confirmation, not a grant dialog', async () => {
   const card = await Bun.file('src/features/quota/components/QuotaCard.tsx').text();
   const hook = await Bun.file('src/features/quota/providers/claude/ClaudeResetGrants.tsx').text();
-  expect(card).toContain('quotaClasses.codexPlanValue}>{claudeReset.count');
+  expect(card).toContain('quotaClasses.codexPlanValue');
+  expect(card).toContain("{claudeReset.count ?? '--'}");
   expect(card).toContain('disabled={claudeReset.blocked}');
   expect(card).toContain('onClick={claudeReset.confirm}');
   expect(hook).toContain('showConfirmation({');
@@ -451,4 +458,71 @@ test('account reads map upstream 429 to a sanitized typed rate-limit failure', a
     });
   }
   expect(calls).toBe(2); // Neither read retries.
+});
+
+test('a restored stale count is muted, explained, and cannot start a spend', async () => {
+  // Bun resolves CSS Modules to path strings; echo class names so the card can render.
+  for (const name of ['QuotaCard', 'QuotaBody']) {
+    mock.module(
+      join(import.meta.dir, `../src/features/quota/components/${name}.module.scss`),
+      () => ({
+        default: new Proxy(
+          {},
+          {
+            get: (_, key) => (typeof key === 'string' ? key : undefined),
+            has: () => true,
+            getOwnPropertyDescriptor: (_, key) => ({ configurable: true, value: key }),
+          }
+        ),
+      })
+    );
+  }
+  const { QuotaCard } = await import('../src/features/quota/components/QuotaCard');
+  await i18n.changeLanguage('en');
+  const { apiBase, managementKey } = useAuthStore.getState();
+  const entry = {
+    status: status(),
+    readAtMs: 1,
+    lastAttemptAtMs: 2,
+    lastError: null,
+    lastIneligible: true,
+    lastIneligibleReason: 'cli_version',
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) =>
+        key === resetGrantStorageKey(apiBase, managementKey)
+          ? JSON.stringify({ index: entry })
+          : null,
+      setItem: () => {},
+    },
+  });
+  try {
+    const markup = renderToStaticMarkup(
+      createElement(QuotaCard, {
+        entry: {
+          type: 'claude',
+          file: { name: 'claude.json', type: 'claude', authIndex: 'index' },
+        },
+        quota: {
+          status: 'success',
+          windows: [{ id: 'five-hour', label: '5h', usedPercent: 100, resetLabel: '' }],
+        },
+        resolvedTheme: 'light',
+        canRefresh: true,
+        resetting: false,
+        onRefresh: () => {},
+        onReset: () => {},
+      })
+    );
+    expect(markup).toContain('<span class="codexPlanLabel">2</span>');
+    expect(markup).toContain('This account is not eligible (cli_version).');
+    expect(markup.match(/not eligible/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*title="Reset limits"/);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });

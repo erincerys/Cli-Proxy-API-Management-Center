@@ -2302,6 +2302,7 @@
     "not_limited": "未重置：帳戶目前未達到限制。",
     "cooldown": "未重置：仍在冷卻期。",
     "ineligible": "此帳戶不符合資格。",
+    "ineligible_reason": "此帳戶不符合資格（{{reason}}）。",
     "unavailable": "重置暫不可用。",
     "rate_limited": "請求過於頻繁。",
     "auth_error": "授權遭拒。"
