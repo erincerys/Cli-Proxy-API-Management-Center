@@ -292,6 +292,13 @@ $lane-width: 210px;
   color: var(--text-quaternary);
 }
 
+// Unusable until a longer limit resets: muted, without the provider colour.
+.windowBlocked {
+  background: var(--bg-tertiary);
+  border: 1px dashed var(--border-color);
+  color: var(--text-quaternary);
+}
+
 // Consumed portion of the current window, drawn behind its label.
 .windowFill {
   position: absolute;

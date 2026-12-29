@@ -151,6 +151,7 @@ describe('quota normalization and history', () => {
             signals: {
               'anthropic-ratelimit-unified-5h-utilization': '0.45',
               'anthropic-ratelimit-unified-5h-reset': String((NOW - HOUR) / 1000),
+              'anthropic-ratelimit-unified-7d-utilization': '0.2',
             },
           },
         },
@@ -244,5 +245,36 @@ describe('quota normalization and history', () => {
     expect(result.length).toBeLessThan(6000);
     expect(result[0].at).toBeGreaterThanOrEqual(NOW - 17 * DAY);
     expect(result[result.length - 1].at).toBe(NOW);
+  });
+});
+
+describe('weekly limits in the pool forecast', () => {
+  const claude = (signals: Record<string, string>) =>
+    normalizeAccount(
+      { type: 'claude', file: { name: 'one.json', provider: 'claude', quota: { signals } } },
+      undefined,
+      NOW
+    )!;
+  const fiveHour = {
+    'anthropic-ratelimit-unified-5h-utilization': '1',
+    'anthropic-ratelimit-unified-5h-reset': String((NOW + HOUR) / 1000),
+  };
+
+  test('a 5-hour reset adds nothing while the weekly limit is exhausted', () => {
+    const a = claude({
+      ...fiveHour,
+      'anthropic-ratelimit-unified-7d-utilization': '1',
+      'anthropic-ratelimit-unified-7d-reset': String((NOW + DAY) / 1000),
+    });
+    const result = project(pool(a), NOW, NOW + 2 * DAY, 0);
+    expect(result.points.filter((p) => p.at < NOW + DAY).every((p) => p.value === 0)).toBe(true);
+    expect(result.points.find((p) => p.kind === 'reset')?.at).toBe(NOW + DAY);
+  });
+
+  test('a Claude account missing its weekly window is unknown', () => {
+    const a = claude(fiveHour);
+    expect(a.windows).toEqual([]);
+    expect(pool(a).unknown).toBe(1);
+    expect(project(pool(a), NOW, NOW + 2 * HOUR, 0).points).toEqual([]);
   });
 });

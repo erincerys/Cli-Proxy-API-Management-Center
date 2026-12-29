@@ -1621,6 +1621,7 @@
     "windows_credit_expires": "Expires",
     "windows_note_weekly": "Each bar is one full quota window, drawn from when it opened to when it resets. Lanes ending together compete for the same days.",
     "windows_note_session": "Each bar is one 5-hour window. Only credentials with a window counting down can be projected; the rest stay empty rather than invented.",
+    "windows_weekly_limit_reached": "weekly limit reached",
     "weekday_sun": "Sun",
     "weekday_mon": "Mon",
     "weekday_tue": "Tue",

@@ -394,6 +394,12 @@ function Lane({ lane, span, now, mode, cells, nowPercent, resolvedTheme }: LaneP
               mode === 'session'
                 ? formatTime(window.endMs)
                 : `${formatDay(window.endMs)} ${formatTime(window.endMs)}`;
+            const blockedLabel =
+              window.state === 'blocked'
+                ? t('quota_management.windows_weekly_limit_reached', {
+                    defaultValue: 'weekly limit reached',
+                  })
+                : null;
 
             return (
               <div
@@ -404,7 +410,7 @@ function Lane({ lane, span, now, mode, cells, nowPercent, resolvedTheme }: LaneP
                   window.startMs
                 )} → ${formatDay(window.endMs)} ${formatTime(window.endMs)}${
                   window.remaining !== null ? `\n${window.remaining}% remaining` : ''
-                }`}
+                }${blockedLabel ? `\n${blockedLabel}` : ''}`}
               >
                 {/* Only the API-reported current window has meaningful usage;
                     projected windows intentionally have no fill. */}
@@ -417,7 +423,7 @@ function Lane({ lane, span, now, mode, cells, nowPercent, resolvedTheme }: LaneP
                 {showLabel && (
                   <span className={styles.windowLabel}>
                     {window.remaining !== null ? `${window.remaining}% · ` : ''}
-                    {endText}
+                    {blockedLabel ?? endText}
                   </span>
                 )}
               </div>

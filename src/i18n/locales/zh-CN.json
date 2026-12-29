@@ -1619,6 +1619,7 @@
     "windows_credit_expires": "过期时间",
     "windows_note_weekly": "每条表示一个完整的配额窗口，从开启到重置。同时结束的窗口会争用相同的日期。",
     "windows_note_session": "每条表示一个 5 小时窗口。仅显示有正在计时窗口的凭证，其余保持为空。",
+    "windows_weekly_limit_reached": "已达每周限额",
     "weekday_sun": "日",
     "weekday_mon": "一",
     "weekday_tue": "二",

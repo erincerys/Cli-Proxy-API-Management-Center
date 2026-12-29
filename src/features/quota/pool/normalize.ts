@@ -152,6 +152,12 @@ export function normalizeAccount(
         );
     }
   }
+  // Without its weekly window a Claude account's usable capacity is unknown.
+  if (entry.type === 'claude') {
+    const hasFiveHour = windows.some((w) => w.id === 'five-hour');
+    const hasWeekly = windows.some((w) => w.id === 'seven-day');
+    if (hasFiveHour && !hasWeekly) windows.length = 0;
+  }
   const snapshot = entry.file.cooldownSnapshot;
   const credentialCooldowns = (snapshot?.records ?? []).filter(
     (record) => record.scope === 'credential'

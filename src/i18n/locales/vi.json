@@ -1572,6 +1572,7 @@
     "windows_credit_expires": "Hết hạn",
     "windows_note_weekly": "Mỗi thanh là một cửa sổ quota đầy đủ, vẽ từ lúc mở đến lúc đặt lại. Các làn kết thúc cùng lúc sẽ cạnh tranh cùng ngày.",
     "windows_note_session": "Mỗi thanh là một cửa sổ 5 giờ. Chỉ credential có cửa sổ đang đếm ngược mới được dự báo; các credential khác để trống thay vì bịa đặt.",
+    "windows_weekly_limit_reached": "đã đạt giới hạn tuần",
     "weekday_sun": "CN",
     "weekday_mon": "T2",
     "weekday_tue": "T3",

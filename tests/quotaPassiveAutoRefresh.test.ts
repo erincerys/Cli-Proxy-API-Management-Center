@@ -133,6 +133,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 const claudeSignals = {
   'anthropic-ratelimit-unified-5h-utilization': '0.2',
+  'anthropic-ratelimit-unified-7d-utilization': '0.3',
   'anthropic-ratelimit-unified-7d_oi-utilization': '0.45',
   'anthropic-ratelimit-unified-7d_oi-reset': String(Math.floor((NOW + HOUR) / 1000)),
 };
@@ -164,7 +165,7 @@ const window = (id: string, usedPercent: number) => ({
 const claudeFetched = (observedAt: number): ClaudeQuotaState => ({
   status: 'success',
   observedAt: iso(observedAt),
-  windows: [window('five-hour', 60), window('seven-day-opus', 70)],
+  windows: [window('five-hour', 60), window('seven-day', 50), window('seven-day-opus', 70)],
 });
 
 const codexFetched = (observedAt: number): CodexQuotaState => ({
@@ -243,20 +244,22 @@ describe('newer quota reading wins', () => {
     const target = entry('claude', claudeSignals, iso(NEWER));
     expect(used(target, claudeFetched(OLDER))).toEqual({
       'five-hour': 20,
+      'seven-day': 30,
       'seven-day-opus': 70,
       'seven-day-fable': 45,
     });
     // Fable is shown on the card but never drags down the pool.
-    expect(pooled(target, claudeFetched(OLDER))).toEqual({ 'five-hour': 80 });
+    expect(pooled(target, claudeFetched(OLDER))).toEqual({ 'five-hour': 80, 'seven-day': 70 });
   });
 
   test('a newer fetched Claude reading wins over the stored one', () => {
     const target = entry('claude', claudeSignals, OLDER);
     expect(used(target, claudeFetched(NEWER))).toEqual({
       'five-hour': 60,
+      'seven-day': 50,
       'seven-day-opus': 70,
     });
-    expect(pooled(target, claudeFetched(NEWER))).toEqual({ 'five-hour': 40 });
+    expect(pooled(target, claudeFetched(NEWER))).toEqual({ 'five-hour': 40, 'seven-day': 50 });
   });
 
   test('orders Codex readings by the fetch stamp', () => {

@@ -58,6 +58,8 @@ export interface TimelineLane {
   remaining: number | null;
   limits: TimelineLimit[];
   resetCredits: TimelineResetCredit[];
+  /** Latest reset among exhausted account-wide limits longer than the session window. */
+  blockedUntilMs?: number | null;
 }
 
 /** One drawn bar: a single window occurrence within the visible span. */
@@ -67,7 +69,7 @@ export interface TimelineWindow {
   /** Fractions of the span, 0..100, already clipped to the visible range. */
   leftPercent: number;
   widthPercent: number;
-  state: 'past' | 'live' | 'next';
+  state: 'past' | 'live' | 'next' | 'blocked';
   /** Remaining percent only when this is the API-reported current window. */
   remaining: number | null;
 }
@@ -170,18 +172,25 @@ export function projectLane(
       const right = Math.min(100, toPercent(window.endMs));
       if (right <= 0 || left >= 100 || right <= left) return null;
 
-      const state: TimelineWindow['state'] =
+      const baseState: TimelineWindow['state'] =
         window.endMs <= now ? 'past' : window.startMs <= now ? 'live' : 'next';
+
+      const blocked =
+        mode === 'session' &&
+        baseState !== 'past' &&
+        typeof lane.blockedUntilMs === 'number' &&
+        lane.blockedUntilMs > now &&
+        window.startMs < lane.blockedUntilMs;
 
       return {
         startMs: window.startMs,
         endMs: window.endMs,
         leftPercent: left,
         widthPercent: right - left,
-        state,
+        state: blocked ? 'blocked' : baseState,
         // `lane.remaining` belongs to the current payload window ending at the
         // anchor. Once that reset passes, projected windows must not reuse it.
-        remaining: state === 'live' && window.endMs === lane.anchorMs ? lane.remaining : null,
+        remaining: baseState === 'live' && window.endMs === lane.anchorMs ? lane.remaining : null,
       };
     })
     .filter((window): window is TimelineWindow => window !== null);
@@ -400,8 +409,22 @@ export function buildTimelineLane(input: TimelineLaneInput): TimelineLane {
             .filter((credit): credit is TimelineResetCredit => credit !== null)
         : [];
 
+    const accountWideIds = provider === 'claude' ? ['seven-day'] : ['weekly', 'monthly'];
+    const blockingResets = windows
+      .filter(
+        (window) =>
+          typeof window.periodHours === 'number' &&
+          window.periodHours > SESSION_PERIOD_HOURS &&
+          typeof window.usedPercent === 'number' &&
+          window.usedPercent >= 100 &&
+          Number.isFinite(window.resetAtMs) &&
+          accountWideIds.includes(window.id ?? '')
+      )
+      .map((window) => window.resetAtMs as number);
+
     return {
       ...empty,
+      blockedUntilMs: blockingResets.length > 0 ? Math.max(...blockingResets) : null,
       anchorMs: chosen.resetAtMs ?? null,
       periodHours: chosen.periodHours ?? null,
       // Claude and Codex store percent USED.

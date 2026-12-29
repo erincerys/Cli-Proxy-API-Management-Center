@@ -520,3 +520,56 @@ describe('buildTimelineLane', () => {
     expect(lane.anchorMs).toBeNull();
   });
 });
+
+describe('weekly limit blocking the 5-hour view', () => {
+  const now = at(2026, 6, 29, 12);
+  const sessionReset = now + 2 * HOUR_MS;
+  const weeklyReset = sessionReset + 10 * HOUR_MS; // exactly on a 5-hour boundary
+  const build = (weeklyUsed: number, fableUsed: number) =>
+    buildTimelineLane({
+      name: 'a.json',
+      displayName: 'Alice',
+      provider: 'claude',
+      maxPeriodHours: 5,
+      quota: {
+        status: 'success',
+        windows: [
+          { id: 'five-hour', usedPercent: 20, resetAtMs: sessionReset, periodHours: 5 },
+          { id: 'seven-day', usedPercent: weeklyUsed, resetAtMs: weeklyReset, periodHours: 168 },
+          {
+            id: 'seven-day-fable',
+            usedPercent: fableUsed,
+            resetAtMs: weeklyReset + DAY_MS,
+            periodHours: 168,
+          },
+        ],
+      } as { status: string },
+    });
+  const project = (lane: TimelineLane) => {
+    const span = timelineSpan('session', 0, now);
+    return projectLane(lane, span.startMs, span.endMs, now, 'session');
+  };
+
+  test('an exhausted weekly window sets blockedUntilMs to its reset', () => {
+    expect(build(100, 20).blockedUntilMs).toBe(weeklyReset);
+  });
+
+  test('blocks 5-hour windows starting before the weekly reset', () => {
+    const windows = project(build(100, 20));
+    const unelapsed = windows.filter((window) => window.endMs > now);
+    const before = unelapsed.filter((window) => window.startMs < weeklyReset);
+    const after = unelapsed.filter((window) => window.startMs >= weeklyReset);
+
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.every((window) => window.state === 'blocked')).toBe(true);
+    expect(after[0].startMs).toBe(weeklyReset);
+    expect(after.every((window) => window.state === 'next')).toBe(true);
+    expect(windows.filter((w) => w.endMs <= now).every((w) => w.state === 'past')).toBe(true);
+  });
+
+  test('an exhausted model-scoped weekly window blocks nothing', () => {
+    const lane = build(20, 100);
+    expect(lane.blockedUntilMs).toBeNull();
+    expect(project(lane).some((window) => window.state === 'blocked')).toBe(false);
+  });
+});
