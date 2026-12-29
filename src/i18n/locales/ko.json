@@ -1582,6 +1582,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "아직 읽지 않았습니다. 새로 고침을 누르세요",
     "search_label": "계정 검색",
     "search_placeholder": "파일명 또는 이메일로 검색",
     "search_empty_title": "일치하는 계정 없음",

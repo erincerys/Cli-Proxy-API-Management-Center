@@ -1580,6 +1580,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "尚未读取，请点击刷新",
     "search_label": "搜索账号",
     "search_placeholder": "按文件名或邮箱搜索",
     "search_empty_title": "没有匹配的账号",

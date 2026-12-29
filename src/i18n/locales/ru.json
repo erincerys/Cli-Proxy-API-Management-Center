@@ -1585,6 +1585,7 @@
     }
   },
   "quota_management": {
+    "not_read_yet": "ещё не считано, нажмите «Обновить»",
     "search_label": "Поиск аккаунтов",
     "search_placeholder": "Поиск по имени файла или электронной почте",
     "search_empty_title": "Аккаунты не найдены",

@@ -1,13 +1,14 @@
 /**
  * Provider quota card: identity, loading/error state, quota body, and actions.
- * Claude observations remain visible while refreshing or after a failed read.
+ * Numbers already on screen stay visible while refreshing or after a failed read.
  */
 
 import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconRefreshCw } from '@/components/ui/icons';
-import type { ClaudeQuotaState, ResolvedTheme } from '@/types';
-import { resolveQuotaErrorMessage } from '@/utils/quota';
+import { useNow } from '@/hooks/useNow';
+import type { DevinQuotaState, ResolvedTheme } from '@/types';
+import { formatRelativeInstant, resolveQuotaErrorMessage } from '@/utils/quota';
 import { getQuotaDisplayName } from '@/utils/quota/identity';
 import {
   getAuthFileIcon,
@@ -20,7 +21,8 @@ import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
 import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
 import { ClaudeResetGrantDetails } from '../providers/claude/ClaudeResetGrantDetails';
-import { hasClaudeUsageData } from '../providers/claude/data';
+import { hasQuotaData } from '../hooks/useQuotaBatchLoader';
+import { parseQuotaTimestamp, resolveQuotaReading } from '../pool/normalize';
 import bodyStyles from './QuotaBody.module.scss';
 import styles from './QuotaCard.module.scss';
 
@@ -51,11 +53,10 @@ export function QuotaCard(props: QuotaCardProps) {
     onRefresh,
     onReset,
   } = props;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const now = useNow();
   const adapter = QUOTA_ADAPTERS[entry.type];
   const file = entry.file;
-  const retainedClaudeUsage =
-    entry.type === 'claude' && hasClaudeUsageData(quota as ClaudeQuotaState | undefined);
   const displayName = props.showEmails
     ? getQuotaDisplayName(file)
     : file.name.replace(/[^@\s]+@[^@\s]+/g, '••••');
@@ -69,6 +70,26 @@ export function QuotaCard(props: QuotaCardProps) {
 
   const status = quota?.status ?? 'idle';
   const loading = status === 'loading';
+
+  // Claude and Codex may show stored numbers the quota store has never fetched.
+  const reading =
+    entry.type === 'claude' || entry.type === 'codex' ? resolveQuotaReading(entry, quota) : null;
+  const shownQuota: QuotaCardState | undefined = reading?.windows.length
+    ? ({
+        ...(quota ?? { ...adapter.buildLoadingState(), status: 'success' }),
+        windows: reading.windows,
+        observedAt:
+          reading.observedAtMs === null ? null : new Date(reading.observedAtMs).toISOString(),
+      } as QuotaCardState)
+    : quota;
+  const hasNumbers = hasQuotaData(shownQuota);
+  const observedAtMs = reading
+    ? reading.observedAtMs
+    : entry.type === 'devin'
+      ? ((quota as DevinQuotaState | undefined)?.observedAtMs ?? null)
+      : parseQuotaTimestamp((quota as { observedAt?: unknown } | undefined)?.observedAt);
+
+  // The store's state, not the merged one: its identity must not change on every poll.
   const claudeReset = useClaudeResetGrants(
     file,
     entry.type === 'claude' && status !== 'idle',
@@ -88,6 +109,11 @@ export function QuotaCard(props: QuotaCardProps) {
     t,
     quota?.errorStatus,
     quota?.error || t('common.unknown_error')
+  );
+  const errorStrip = (
+    <div className={styles.errorStrip} role="alert">
+      {t(`${adapter.i18nPrefix}.load_failed`, { message: errorMessage })}
+    </div>
   );
   // Claude banked resets join the plan chip row; their expiry list follows it.
   const showClaudeReset = entry.type === 'claude' && status === 'success';
@@ -140,10 +166,39 @@ export function QuotaCard(props: QuotaCardProps) {
             ? ` · ${file.email}`
             : ''}
         </span>
+        {observedAtMs !== null && (
+          <time
+            className={quotaClasses.quotaResetRelative}
+            dateTime={new Date(observedAtMs).toISOString()}
+            title={new Date(observedAtMs).toLocaleString(i18n.resolvedLanguage)}
+          >
+            {/* The minute clock can trail a fresh reading; never call it the future. */}
+            {formatRelativeInstant(
+              observedAtMs,
+              Math.max(now, observedAtMs),
+              i18n.resolvedLanguage
+            )}
+          </time>
+        )}
       </header>
 
       <div className={styles.body}>
-        {status === 'idle' ? (
+        {hasNumbers && shownQuota ? (
+          <>
+            {loading && (
+              <div role="status" aria-busy="true" className={quotaClasses.quotaMessage}>
+                {t(`${adapter.i18nPrefix}.loading`)}
+              </div>
+            )}
+            <adapter.Body
+              quota={shownQuota}
+              classes={quotaClasses}
+              planItems={claudePlanItems}
+              afterPlan={claudeAfterPlan}
+            />
+            {status === 'error' && errorStrip}
+          </>
+        ) : status === 'idle' ? (
           <button
             type="button"
             className={styles.idleBody}
@@ -151,9 +206,9 @@ export function QuotaCard(props: QuotaCardProps) {
             disabled={!canRefresh}
           >
             <IconRefreshCw size={15} aria-hidden="true" className={styles.idleGlyph} />
-            <span className={styles.idleHint}>{t(`${adapter.i18nPrefix}.idle`)}</span>
+            <span className={styles.idleHint}>{t('quota_management.not_read_yet')}</span>
           </button>
-        ) : loading && !retainedClaudeUsage ? (
+        ) : loading ? (
           <div className={styles.skeleton} aria-busy="true">
             <span className={styles.srOnly}>{t(`${adapter.i18nPrefix}.loading`)}</span>
             {[0, 1].map((row) => (
@@ -163,38 +218,17 @@ export function QuotaCard(props: QuotaCardProps) {
               </div>
             ))}
           </div>
-        ) : status === 'error' ? (
-          <div className={styles.errorStrip} role="alert">
-            {t(`${adapter.i18nPrefix}.load_failed`, { message: errorMessage })}
-          </div>
-        ) : quota && !retainedClaudeUsage ? (
-          <adapter.Body
-            quota={quota}
-            classes={quotaClasses}
-            planItems={claudePlanItems}
-            afterPlan={claudeAfterPlan}
-          />
-        ) : !retainedClaudeUsage ? (
-          <div className={styles.idleHint}>{t(`${adapter.i18nPrefix}.idle`)}</div>
-        ) : null}
-        {loading && retainedClaudeUsage && (
-          <div role="status" aria-busy="true" className={quotaClasses.quotaMessage}>
-            {t(`${adapter.i18nPrefix}.loading`)}
-          </div>
-        )}
-        {retainedClaudeUsage && quota && (
-          <adapter.Body
-            quota={quota}
-            classes={quotaClasses}
-            planItems={claudePlanItems}
-            afterPlan={claudeAfterPlan}
-          />
+        ) : (
+          <>
+            {status === 'error' && errorStrip}
+            <div className={styles.idleHint}>{t('quota_management.not_read_yet')}</div>
+          </>
         )}
       </div>
 
-      {status !== 'idle' && (
+      {(status !== 'idle' || hasNumbers) && (
         <footer className={styles.actionRow}>
-          {entry.type === 'claude' && (
+          {entry.type === 'claude' && status !== 'idle' && (
             <button
               type="button"
               className={styles.actionPill}

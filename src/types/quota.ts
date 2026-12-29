@@ -264,6 +264,8 @@ export interface AntigravityQuotaState {
   serverTimeOffsetMs?: number | null;
   error?: string;
   errorStatus?: number;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
 
 /** A provider-defined numeric/currency value rendered above generic quota windows. */
@@ -306,6 +308,10 @@ export interface CodexQuotaState {
   rateLimitResetCreditsError?: string;
   error?: string;
   errorStatus?: number;
+  /** When the windows were read from the provider. */
+  observedAt?: string | null;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
 
 export interface DevinQuotaWindow {
@@ -329,6 +335,8 @@ export interface DevinQuotaState extends DevinQuotaData {
   status: 'idle' | 'loading' | 'success' | 'error';
   error?: string;
   errorStatus?: number;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
 
 /** A whitelisted quota observation from Meta's Muse key endpoint. */
@@ -352,6 +360,8 @@ export interface MetaQuotaState {
   data?: MetaQuotaData;
   error?: string;
   errorStatus?: number;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
 
 // Kimi API payload types
@@ -426,6 +436,8 @@ export interface KimiQuotaState {
   rows: KimiQuotaRow[];
   error?: string;
   errorStatus?: number;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
 
 // xAI/Grok API payload types
@@ -520,4 +532,6 @@ export interface XaiQuotaState {
   billing: XaiBillingSummary | null;
   error?: string;
   errorStatus?: number;
+  /** Retained from an earlier read because the latest refresh failed. */
+  stale?: boolean;
 }
