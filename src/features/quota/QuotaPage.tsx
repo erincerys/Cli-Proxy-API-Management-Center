@@ -37,6 +37,7 @@ import {
 } from './constants';
 import {
   buildTabCounts,
+  buildVisibleTabIds,
   canRefreshQuotaAfterList,
   classifyQuotaFiles,
   filterEntriesByTab,
@@ -53,7 +54,6 @@ import { startQuotaAutoRefresh, useQuotaBatchLoader } from './hooks/useQuotaBatc
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import styles from './QuotaPage.module.scss';
 
-const TAB_IDS: string[] = ['all', ...QUOTA_TAB_ORDER];
 const SKELETON_CARD_COUNT = 6;
 
 export function QuotaPage() {
@@ -176,6 +176,16 @@ export function QuotaPage() {
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
+  const visibleTabIds = useMemo<string[]>(() => buildVisibleTabIds(files), [files]);
+
+  useEffect(() => {
+    if (filesGeneration !== sessionGeneration) return;
+    if (tab !== 'all' && !visibleTabIds.includes(tab)) {
+      setTab('all');
+      setPage(1);
+      writeQuotaUiState({ tab: 'all' });
+    }
+  }, [filesGeneration, sessionGeneration, tab, visibleTabIds]);
   const filteredEntries = useMemo(
     () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),
     [entries, tab, search]
@@ -362,7 +372,7 @@ export function QuotaPage() {
         {/* 提供商导航与搜索工具栏分层，避免不同控件争夺视觉焦点。 */}
         <div className={styles.tabsRow} data-reveal>
           <ProviderTabs
-            types={TAB_IDS}
+            types={visibleTabIds}
             counts={tabCounts}
             active={tab}
             resolvedTheme={resolvedTheme}

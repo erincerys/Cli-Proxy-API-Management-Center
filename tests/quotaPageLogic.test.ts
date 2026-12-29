@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { QUOTA_PAGE_SIZE } from '@/features/quota/constants';
 import {
   buildTabCounts,
+  buildVisibleTabIds,
   canRefreshQuotaAfterList,
   classifyQuotaFiles,
   filterEntriesByTab,
@@ -82,6 +83,23 @@ describe('buildTabCounts', () => {
       meta: 0,
       plugin: 0,
     });
+  });
+});
+
+describe('buildVisibleTabIds', () => {
+  test('omits providers without files and keeps tab order after all', () => {
+    expect(buildVisibleTabIds(FILES)).toEqual(['all', 'claude', 'codex', 'xai', 'kimi']);
+    expect(buildVisibleTabIds([])).toEqual(['all']);
+  });
+
+  test('keeps a provider whose files are all disabled', () => {
+    const files = [
+      file('codex-a.json', 'codex'),
+      file('claude-off.json', 'claude', { disabled: true, status: 'disabled' }),
+    ];
+    expect(buildVisibleTabIds(files)).toEqual(['all', 'claude', 'codex']);
+    expect(buildTabCounts(classifyQuotaFiles(files)).claude).toBe(0);
+    expect(files[1].disabled).toBe(true);
   });
 });
 

@@ -110,6 +110,11 @@ export function QuotaCard(props: QuotaCardProps) {
     quota?.errorStatus,
     quota?.error || t('common.unknown_error')
   );
+  const emptyHint = t(
+    entry.type === 'antigravity'
+      ? 'antigravity_quota.no_reading_yet'
+      : 'quota_management.not_read_yet'
+  );
   const errorStrip = (
     <div className={styles.errorStrip} role="alert">
       {t(`${adapter.i18nPrefix}.load_failed`, { message: errorMessage })}
@@ -217,7 +222,7 @@ export function QuotaCard(props: QuotaCardProps) {
             disabled={!canRefresh}
           >
             <IconRefreshCw size={15} aria-hidden="true" className={styles.idleGlyph} />
-            <span className={styles.idleHint}>{t('quota_management.not_read_yet')}</span>
+            <span className={styles.idleHint}>{emptyHint}</span>
           </button>
         ) : loading ? (
           <div className={styles.skeleton} aria-busy="true">
@@ -232,7 +237,7 @@ export function QuotaCard(props: QuotaCardProps) {
         ) : (
           <>
             {status === 'error' && errorStrip}
-            <div className={styles.idleHint}>{t('quota_management.not_read_yet')}</div>
+            <div className={styles.idleHint}>{emptyHint}</div>
           </>
         )}
       </div>

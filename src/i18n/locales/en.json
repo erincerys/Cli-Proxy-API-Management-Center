@@ -455,6 +455,7 @@
     "missing_auth_index": "Auth file missing auth_index",
     "missing_project_id": "Antigravity credential missing project_id. Re-login or refresh the credential to discover the project.",
     "empty_models": "No quota data available",
+    "no_reading_yet": "no reading yet",
     "plan_label": "Plan",
     "group_gemini_models": "Gemini models",
     "group_claude_gpt_models": "Claude and GPT models",

@@ -458,6 +458,7 @@
     "missing_auth_index": "В файле авторизации отсутствует auth_index",
     "missing_project_id": "В учётных данных Antigravity отсутствует project_id. Войдите заново или обновите учётные данные, чтобы определить проект.",
     "empty_models": "Данные по квоте отсутствуют",
+    "no_reading_yet": "показаний пока нет",
     "plan_label": "План",
     "group_gemini_models": "Модели Gemini",
     "group_claude_gpt_models": "Модели Claude и GPT",
