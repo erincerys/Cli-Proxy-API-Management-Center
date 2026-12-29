@@ -39,12 +39,92 @@ const entries: QuotaFileEntry[] = Array.from({ length: 9 }, (_, i) => {
       auth_index: String(i + 1),
       chatgpt_account_id: `demo-account-${i + 1}`,
       planType: capacity === 250 ? 'pro_max' : 'plus',
-      quota: { signals },
+      quota: { signals, observed_at: new Date(now - (i + 1) * 60_000).toISOString() },
     },
   };
 });
+const extraEntries: QuotaFileEntry[] = [
+  {
+    type: 'claude',
+    file: {
+      name: 'claude-spent-weekly.json',
+      type: 'claude',
+      provider: 'claude',
+      email: 'spent-weekly@example.com',
+      authIndex: 10,
+      auth_index: '10',
+      chatgpt_account_id: 'demo-spent-weekly',
+      planType: 'plus',
+      quota: {
+        observed_at: new Date(now - 2 * 60_000).toISOString(),
+        signals: {
+          'anthropic-ratelimit-unified-5h-utilization': '0.20',
+          'anthropic-ratelimit-unified-5h-reset': String((now + 2 * HOUR) / 1000),
+          'anthropic-ratelimit-unified-7d-utilization': '1.0',
+          'anthropic-ratelimit-unified-7d-reset': String((now + 72 * HOUR) / 1000),
+        },
+      },
+    },
+  },
+  {
+    type: 'claude',
+    file: {
+      name: 'claude-no-weekly.json',
+      type: 'claude',
+      provider: 'claude',
+      email: 'no-weekly@example.com',
+      authIndex: 11,
+      auth_index: '11',
+      chatgpt_account_id: 'demo-no-weekly',
+      planType: 'plus',
+      quota: {
+        observed_at: new Date(now - 4 * 60_000).toISOString(),
+        signals: {
+          'anthropic-ratelimit-unified-5h-utilization': '0.30',
+          'anthropic-ratelimit-unified-5h-reset': String((now + 3 * HOUR) / 1000),
+        },
+      },
+    },
+  },
+  {
+    type: 'claude',
+    file: {
+      name: 'claude-spent-fable.json',
+      type: 'claude',
+      provider: 'claude',
+      email: 'spent-fable@example.com',
+      authIndex: 12,
+      auth_index: '12',
+      chatgpt_account_id: 'demo-spent-fable',
+      planType: 'plus',
+      quota: {
+        observed_at: new Date(now - 3 * 60_000).toISOString(),
+        signals: {
+          'anthropic-ratelimit-unified-5h-utilization': '0.15',
+          'anthropic-ratelimit-unified-5h-reset': String((now + 4 * HOUR) / 1000),
+          'anthropic-ratelimit-unified-7d-utilization': '0.30',
+          'anthropic-ratelimit-unified-7d-reset': String((now + 96 * HOUR) / 1000),
+          'anthropic-ratelimit-unified-7d_oi-utilization': '1.0',
+          'anthropic-ratelimit-unified-7d_oi-reset': String((now + 120 * HOUR) / 1000),
+        },
+      },
+    },
+  },
+  {
+    type: 'antigravity',
+    file: {
+      name: 'antigravity-demo.json',
+      type: 'antigravity',
+      provider: 'antigravity',
+      email: 'antigravity@example.com',
+      authIndex: 13,
+      auth_index: '13',
+    },
+  },
+];
+entries.push(...extraEntries);
 const pools = aggregate(
-  entries.map((e) => normalizeAccount(e, undefined, now)!),
+  entries.map((e) => normalizeAccount(e, undefined, now)!).filter(Boolean),
   now
 );
 const histories = Object.fromEntries(
@@ -192,8 +272,11 @@ const server = Bun.serve({
           };
       } else if (operation.url.includes('profile'))
         body = { account: { has_claude_pro: true, has_claude_max: false } };
-      else if (operation.url.includes('credits') || operation.url.includes('grants'))
+      else if (operation.url.includes('credits') || operation.url.includes('grants')) {
+        if (operation.authIndex === '10')
+          return json({ status_code: 429, header: {}, body: { error: { type: 'rate_limit_error' } } });
         body = { credits: [], grants: [], available_count: 0 };
+      }
       return json({ status_code: 200, header: {}, body });
     }
     if (request.method !== 'GET') return json({ error: 'Local demo: mutations are disabled' }, 405);
