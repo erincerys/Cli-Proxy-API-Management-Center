@@ -9,6 +9,7 @@ import { buildResetDisplay, formatQuotaResetTime, resolveResetMs } from '@/utils
 import { useNow } from '@/hooks/useNow';
 import { QuotaMeter } from '../../components/QuotaMeter';
 import { QuotaResetLabel } from '../../components/QuotaResetLabel';
+import { ClaudeResetBadge } from './ClaudeResetBadge';
 import { collectQuotaRowInstants, pickUrgentRowId } from '../../resetSchedule';
 import type { QuotaBodyProps } from '../../types';
 
@@ -181,7 +182,10 @@ export function ClaudeQuotaBody({
               title={soon ? t('quota_management.soonest_row_hint') : undefined}
             >
               <div className={classes.quotaRowHeader}>
-                <span className={classes.quotaModel}>{windowLabel}</span>
+                <span style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+                  <span className={classes.quotaModel}>{windowLabel}</span>
+                  <ClaudeResetBadge rowId={window.id} label={windowLabel} />
+                </span>
                 <div className={classes.quotaMeta}>
                   <span className={classes.quotaPercent}>{percentLabel}</span>
                   {resetDisplay && (
