@@ -18,7 +18,7 @@
  * tests fighting each other.
  */
 
-import { parseIsoToMs } from '@/utils/quota';
+import { parseIsoToMs, relativeTimeParts } from '@/utils/quota';
 import { HOUR_MS } from '@/utils/time/durations';
 import type { QuotaProviderType } from './providers/types';
 
@@ -223,19 +223,200 @@ export function pickUrgentRowId(
   );
 }
 
+/** One rate-limit window of a credential, reduced to what recovery depends on. */
+export interface AccountWindow {
+  id: string;
+  /** Null when the provider did not say how much is used. */
+  usedPercent: number | null;
+  resetAtMs: number | null;
+  /** False for model-scoped limits, which never block the whole account. */
+  accountWide: boolean;
+  /** Windows in one group block each other; groups recover independently. */
+  group: string;
+}
+
+const ACCOUNT_WIDE_IDS: Partial<Record<QuotaProviderType, readonly string[]>> = {
+  claude: ['five-hour', 'seven-day'],
+  codex: ['five-hour', 'weekly', 'monthly'],
+};
+
+const finiteOrNull = (value: unknown): number | null => (isUsableMs(value) ? value : null);
+
+/** The rate-limit windows of a loaded credential. Credits and balances are not windows. */
+export function collectAccountWindows(
+  provider: QuotaProviderType,
+  quota: unknown
+): AccountWindow[] {
+  const state = quota as { status?: string } | undefined;
+  if (!state || state.status !== 'success') return [];
+  const build = (
+    id: string,
+    usedPercent: unknown,
+    resetAtMs: unknown,
+    accountWide = true,
+    group = ''
+  ): AccountWindow => ({
+    id,
+    usedPercent: finiteOrNull(usedPercent),
+    resetAtMs: finiteOrNull(resetAtMs),
+    accountWide,
+    group,
+  });
+  const fields = quota as {
+    windows?: (WindowLike & { usedPercent?: number | null; remainingPercent?: number | null })[];
+    groups?: { id?: string; buckets?: (WindowLike & { remainingFraction?: number })[] }[];
+    rows?: (WindowLike & { used?: number; limit?: number })[];
+    billing?: {
+      periodType?: string;
+      usagePercent?: number | null;
+      resetAtMs?: number | null;
+    } | null;
+    data?: { windows?: { id: string; usedPercent: number | null; resetAt?: number }[] };
+  };
+
+  if (provider === 'claude' || provider === 'codex') {
+    return (fields.windows ?? []).map((window, index) => {
+      const id = window.id || `window-${index}`;
+      return build(
+        id,
+        window.usedPercent,
+        window.resetAtMs,
+        ACCOUNT_WIDE_IDS[provider]?.includes(id) ?? false
+      );
+    });
+  }
+  if (provider === 'devin') {
+    return (fields.windows ?? []).map((window, index) =>
+      build(
+        window.id || `window-${index}`,
+        typeof window.remainingPercent === 'number' ? 100 - window.remainingPercent : null,
+        window.resetAtMs
+      )
+    );
+  }
+  if (provider === 'antigravity' || provider === 'plugin') {
+    return (fields.groups ?? []).flatMap((group, groupIndex) =>
+      (group.buckets ?? []).map((bucket, index) =>
+        build(
+          bucket.id || `bucket-${index}`,
+          typeof bucket.remainingFraction === 'number'
+            ? (1 - bucket.remainingFraction) * 100
+            : null,
+          bucket.resetAtMs,
+          true,
+          group.id || `group-${groupIndex}`
+        )
+      )
+    );
+  }
+  if (provider === 'kimi') {
+    return (fields.rows ?? []).map((row, index) =>
+      build(
+        row.id || `row-${index}`,
+        row.limit && row.limit > 0 ? ((row.used ?? 0) / row.limit) * 100 : null,
+        row.resetAtMs
+      )
+    );
+  }
+  if (provider === 'meta') {
+    return (fields.data?.windows ?? []).map((window) =>
+      build(
+        window.id,
+        window.usedPercent,
+        typeof window.resetAt === 'number' ? window.resetAt * 1000 : null
+      )
+    );
+  }
+  if (provider === 'xai' && fields.billing?.periodType === 'weekly') {
+    return [build(XAI_WEEKLY_ROW_ID, fields.billing.usagePercent, fields.billing.resetAtMs)];
+  }
+  return [];
+}
+
+const isSpent = (window: AccountWindow, nowMs: number): boolean =>
+  window.accountWide &&
+  window.usedPercent !== null &&
+  window.usedPercent >= 100 &&
+  // An unknown reset keeps the window spent; a passed one has already refilled it.
+  (window.resetAtMs === null || window.resetAtMs > nowMs);
+
 /**
- * Soonest upcoming recovery instant for a whole credential — the sort key for
- * "soonest recovery first". Null when nothing is loaded or nothing is pending.
+ * When a credential next gets usable capacity back — the sort key for
+ * "soonest recovery first". Null when that is unknown.
+ *
+ * A spent account-wide window blocks its group until it resets, so an earlier
+ * 5-hour reset does not count while the weekly limit is spent. With several
+ * spent windows the latest one decides. Otherwise the soonest upcoming reset of
+ * a used window wins. Banked-reset expiry is never a recovery.
  */
 export function nextRecoveryMs(
   provider: QuotaProviderType,
   quota: unknown,
   nowMs: number
 ): number | null {
-  let best: number | null = null;
-  for (const instant of collectQuotaRowInstants(provider, quota)) {
-    if (instant.atMs <= nowMs) continue;
-    if (best === null || instant.atMs < best) best = instant.atMs;
+  const groups = new Map<string, AccountWindow[]>();
+  for (const window of collectAccountWindows(provider, quota)) {
+    groups.set(window.group, [...(groups.get(window.group) ?? []), window]);
   }
-  return best;
+
+  const soonest = (values: (number | null)[]): number | null => {
+    const known = values.filter((value): value is number => value !== null && value > nowMs);
+    return known.length ? Math.min(...known) : null;
+  };
+
+  const perGroup = [...groups.values()].map((windows) => {
+    const spent = windows.filter((window) => isSpent(window, nowMs));
+    if (spent.length) {
+      return spent.some((window) => window.resetAtMs === null)
+        ? null
+        : Math.max(...spent.map((window) => window.resetAtMs as number));
+    }
+    const used = soonest(windows.filter((w) => w.usedPercent !== 0).map((w) => w.resetAtMs));
+    // Meta reports a reset for untouched windows too; those give nothing back.
+    if (provider === 'meta') {
+      return soonest(windows.filter((w) => (w.usedPercent ?? 0) > 0).map((w) => w.resetAtMs));
+    }
+    return used ?? soonest(windows.map((w) => w.resetAtMs));
+  });
+
+  // Claude dollar balances are independent capacity; they cannot lift a spent plan limit.
+  if (
+    provider === 'claude' &&
+    ![...groups.values()].flat().some((window) => isSpent(window, nowMs))
+  ) {
+    perGroup.push(
+      soonest(
+        collectQuotaRowInstants(provider, {
+          ...(quota as object),
+          windows: [],
+        }).map((instant) => instant.atMs)
+      )
+    );
+  }
+
+  return soonest(perGroup);
+}
+
+const expiryFormatters = new Map<string, [Intl.DateTimeFormat, Intl.RelativeTimeFormat]>();
+
+/** `Mon, Jan 4, 22:24, in 12d` — exact local time plus countdown. */
+export function formatExactExpiry(atMs: number, nowMs: number, locale?: string): string {
+  const key = locale ?? '';
+  let formatters = expiryFormatters.get(key);
+  if (!formatters) {
+    formatters = [
+      new Intl.DateTimeFormat(locale, {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }),
+      new Intl.RelativeTimeFormat(locale, { numeric: 'always', style: 'narrow' }),
+    ];
+    expiryFormatters.set(key, formatters);
+  }
+  const { value, unit } = relativeTimeParts(atMs, nowMs);
+  return `${formatters[0].format(atMs)}, ${formatters[1].format(value, unit)}`;
 }

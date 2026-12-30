@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -6,6 +6,9 @@ import { useNotificationStore } from '@/stores';
 import { authFilesApi } from '@/services/api';
 import { apiClient } from '@/services/api/client';
 import type { AuthFileItem } from '@/types';
+import type { AnthropicResetWindow } from '@/services/api/claudeResetGrants';
+import { describeReset, type EffectWindow } from './resetEffects';
+import { ResetConfirmation } from './ResetConfirmation';
 import { normalizeAuthIndex } from '@/utils/quota';
 import {
   resetGrantOperations,
@@ -37,7 +40,9 @@ export function useClaudeResetGrants(
   enabled: boolean,
   disabled: boolean,
   refreshToken: unknown,
-  onRefresh: () => void
+  onRefresh: () => void,
+  /** Windows on screen, so the dialog can name what stays limited. */
+  windows: readonly EffectWindow[] = []
 ) {
   const { t } = useTranslation();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
@@ -111,16 +116,31 @@ export function useClaudeResetGrants(
   // A stale list cannot start a spend; retrying an unresolved claim does not depend on it.
   const selected =
     pending?.grantId ?? (status && !stale ? selectResetGrant(status, now)?.id : undefined);
-  const blocked = disabled || !sessionActive || !authIndex || busy || expired || !selected;
-  const confirm = () => {
-    if (blocked || lock.current || !selected || !authIndex) return;
+  const unavailable = disabled || !sessionActive || !authIndex || busy || expired;
+  const blocked = unavailable || !selected;
+  /** The grant a window's badge would spend. An unresolved claim is always retried first. */
+  const selectFor = (window: AnthropicResetWindow) => {
+    if (!status) return undefined;
+    const grants = status.grants.filter((grant) => grant.clears.includes(window));
+    if (pending) {
+      return grants.some((grant) => grant.id === pending.grantId) ? pending.grantId : undefined;
+    }
+    return stale ? undefined : selectResetGrant({ ...status, grants }, now)?.id;
+  };
+  const openDialog = (grantId: string | undefined) => {
+    if (unavailable || lock.current || !grantId || !authIndex) return;
     const version = generation.current;
     const current = () =>
       session === apiClient.getConnectionRevision() && version === generation.current;
     showConfirmation({
       title: t('claude_reset.title'),
-      message: t(pending ? 'claude_reset.retry_confirm' : 'claude_reset.confirm_text', {
-        name: file.name,
+      message: createElement(ResetConfirmation, {
+        lead: t(pending ? 'claude_reset.retry_confirm' : 'claude_reset.confirm_text', {
+          name: file.name,
+        }),
+        effects: describeReset(status?.grants ?? [], grantId, windows, now),
+        retry: Boolean(pending),
+        nowMs: now,
       }),
       confirmText: t(pending ? 'claude_reset.retry' : 'claude_reset.confirm'),
       variant: 'primary',
@@ -130,7 +150,7 @@ export function useClaudeResetGrants(
         lock.current = true;
         setBusy(true);
         try {
-          const answer = await resetGrantOperations.run(key, authIndex, selected);
+          const answer = await resetGrantOperations.run(key, authIndex, grantId);
           if (!current()) return;
           const succeeded =
             !answer.unresolved && (answer.code === 'reset' || answer.code === 'already_used');
@@ -177,6 +197,10 @@ export function useClaudeResetGrants(
       },
     });
   };
+  const confirm = () => openDialog(selected);
+  const confirmFor = (window: AnthropicResetWindow) => openDialog(selectFor(window));
+  const canConfirmFor = (window: AnthropicResetWindow) =>
+    !unavailable && Boolean(selectFor(window));
   /** The card's own refresh button: its grant read skips the cooldown. */
   const refresh = () => {
     forceNext.current = true;
@@ -188,6 +212,8 @@ export function useClaudeResetGrants(
     busy,
     blocked,
     confirm,
+    confirmFor,
+    canConfirmFor,
     refresh,
     stale,
     readAtMs,

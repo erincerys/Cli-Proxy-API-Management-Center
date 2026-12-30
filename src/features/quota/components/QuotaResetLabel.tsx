@@ -6,7 +6,10 @@
  * rather than here, so the relative half stays independently styleable.
  */
 
+import { useTranslation } from 'react-i18next';
+import { useNow } from '@/hooks/useNow';
 import type { ResetDisplay } from '@/utils/quota';
+import { formatExactExpiry } from '../resetSchedule';
 import type { QuotaClassMap } from '../types';
 
 export interface QuotaResetLabelProps {
@@ -32,5 +35,16 @@ export function QuotaResetLabel({ display, classes, soon = false }: QuotaResetLa
         </span>
       )}
     </>
+  );
+}
+
+/** Expiry of a banked reset: `Mon, Jan 4, 22:24, in 12d`. */
+export function ExpiryLabel({ atMs, classes }: { atMs: number; classes: QuotaClassMap }) {
+  const { i18n } = useTranslation();
+  const now = useNow();
+  return (
+    <time className={classes.quotaReset} dateTime={new Date(atMs).toISOString()}>
+      {formatExactExpiry(atMs, now, i18n.resolvedLanguage)}
+    </time>
   );
 }

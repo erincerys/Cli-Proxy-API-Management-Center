@@ -99,13 +99,9 @@ export function filterEntriesBySearch(entries: QuotaFileEntry[], search: string)
  * the ordering rules directly testable.
  *
  * Credentials with no instant — not loaded yet, failed, or reporting no
- * upcoming reset — sink to the bottom rather than sorting as "now". They keep
- * their incoming provider-grouped order, so the unloaded tail still reads like
- * the default view instead of an arbitrary shuffle. Because loading is
- * click-to-fetch, that tail is most of the list until the user asks for data.
- *
- * The original index is the final tiebreak, making stability an asserted
- * property rather than an assumption about the engine's sort.
+ * upcoming reset — sink to the bottom rather than sorting as "now". Ties,
+ * including that unknown tail, break by account name; the original index is the
+ * last tiebreak so equal names stay stable.
  */
 export function sortQuotaEntries(
   entries: QuotaFileEntry[],
@@ -118,10 +114,11 @@ export function sortQuotaEntries(
   return entries
     .map((entry, index) => ({ entry, index, atMs: resolveNextRecoveryMs(entry) }))
     .sort((a, b) => {
-      if (a.atMs === null && b.atMs === null) return a.index - b.index;
+      const byName = a.entry.file.name.localeCompare(b.entry.file.name) || a.index - b.index;
+      if (a.atMs === null && b.atMs === null) return byName;
       if (a.atMs === null) return 1;
       if (b.atMs === null) return -1;
-      return a.atMs - b.atMs || a.index - b.index;
+      return a.atMs - b.atMs || byName;
     })
     .map((decorated) => decorated.entry);
 }
