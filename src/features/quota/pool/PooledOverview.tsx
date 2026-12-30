@@ -1,11 +1,18 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAuthStore, useThemeStore } from '@/stores';
+import { useAuthStore, useQuotaStore, useThemeStore } from '@/stores';
 import { getAuthFileIcon, getTypeLabel } from '@/features/authFiles/constants';
 import type { QuotaFileEntry } from '../logic';
 import type { QuotaCardState } from '../providers';
+import type { UseQuotaCompanionResult } from '../hooks/useQuotaCompanion';
+import { applyAntigravityReadings } from '../providers/antigravity/reading';
 import { normalizeAccount } from './normalize';
-import { aggregate, DAY, estimateBurn, project, type PoolAccount } from './model';
+import { aggregate, DAY, estimateBurn, HOUR, project, type PoolAccount } from './model';
+import { projectAllProviders, providerPointValue } from './allProvidersModel';
+import { announcedResets } from './announcements';
+import { poolBurnFromHistory } from './burnHistory';
+import { activePromotions, averageMultiplier, multiplierAt, parsePromotions } from './promotions';
+import { useCompanionHistory } from './useCompanionHistory';
 import { usePoolHistory } from './usePoolHistory';
 import { ProjectionChart, type ChartMode } from './ProjectionChart';
 import styles from './PooledOverview.module.scss';
@@ -20,6 +27,10 @@ const COLORS: Record<string, string> = {
   meta: '#38bdf8',
   plugin: '#ca93f7',
 };
+const SHORT_INTERVALS = [1, 3, 6];
+/** Measured from Quota Companion history, so offered only with the plugin. */
+const LONG_INTERVALS = [24, 72, 168];
+const round = (value: number) => Number(value.toFixed(1));
 export function PooledOverview({
   entries,
   quotaFor,
@@ -31,6 +42,7 @@ export function PooledOverview({
   onToggleAccounts,
   autoRefresh,
   onToggleRefresh,
+  companion,
 }: {
   entries: QuotaFileEntry[];
   quotaFor: (entry: QuotaFileEntry) => QuotaCardState | undefined;
@@ -42,14 +54,15 @@ export function PooledOverview({
   onToggleAccounts: () => void;
   autoRefresh: boolean;
   onToggleRefresh: () => void;
+  companion?: UseQuotaCompanionResult;
 }) {
   const { t, i18n } = useTranslation();
   const theme = useThemeStore((s) => s.resolvedTheme);
   const apiBase = useAuthStore((s) => s.apiBase);
   const managementKey = useAuthStore((s) => s.managementKey);
   const [mode, setMode] = useState<ChartMode>('remaining');
-  const [interval, setInterval] = useState(3);
-  const [multiplier, setMultiplier] = useState(1);
+  const [selectedInterval, setInterval] = useState(3);
+  const [usageFactor, setUsageFactor] = useState(1);
   const [offset, setOffset] = useState(0);
   const pools = useMemo(
     () =>
@@ -68,6 +81,31 @@ export function PooledOverview({
     observedAt,
     sampling
   );
+  const companionAvailable = Boolean(companion?.available);
+  const interval = !companionAvailable && selectedInterval >= 24 ? 3 : selectedInterval;
+  const longInterval = interval >= 24;
+  const accountCycles = useCompanionHistory(entries, apiBase, companionAvailable && longInterval);
+  const promotions = useMemo(
+    () => parsePromotions(companion?.available ? companion.promotions?.promotions : undefined),
+    [companion?.available, companion?.promotions]
+  );
+  const announcements = announcedResets(
+    companionAvailable ? companion?.announcements?.announcements : undefined,
+    now
+  );
+  const antigravityReadings = companionAvailable ? companion?.readings : null;
+  useEffect(() => {
+    if (!antigravityReadings) return;
+    const files = entries
+      .filter((entry) => entry.type === 'antigravity' && !entry.file.disabled)
+      .map((entry) => entry.file);
+    if (!files.length) return;
+    useQuotaStore
+      .getState()
+      .setAntigravityQuota((previous) =>
+        applyAntigravityReadings(previous, files, antigravityReadings.readings, Date.now())
+      );
+  }, [antigravityReadings, entries]);
   const from = new Date(now);
   from.setHours(0, 0, 0, 0);
   from.setDate(from.getDate() - 3 + offset * 7);
@@ -76,24 +114,56 @@ export function PooledOverview({
   to.setDate(to.getDate() + 14);
   const end = to.getTime();
   const forecastEnd = Math.max(end, now + 14 * DAY);
+  // Demand in unpromoted points per hour, as it would be billed at today's prices.
+  const burnOf = (pool: (typeof pools)[number]) => {
+    if (longInterval) {
+      return poolBurnFromHistory(pool, accountCycles, now, interval, (at) =>
+        multiplierAt(promotions, pool.provider, at)
+      );
+    }
+    const measured = estimateBurn(histories[pool.provider] ?? [], now, interval, pool.signature);
+    return measured === null
+      ? null
+      : measured * averageMultiplier(promotions, pool.provider, now - interval * HOUR, now);
+  };
   const shown = pools
     .filter((p) => tab === 'all' || p.provider === tab)
     .map((pool) => {
       const history = histories[pool.provider] ?? [];
-      const burn = estimateBurn(history, now, interval, pool.signature);
-      const projection = project(pool, now, forecastEnd, (burn ?? 0) * multiplier);
+      const burn = burnOf(pool);
+      const projection = project(pool, now, forecastEnd, (burn ?? 0) * usageFactor, promotions);
       const next = projection.points.find((p) => p.kind === 'reset' && p.at > now);
       return {
         pool,
         history,
         burn,
+        factor: multiplierAt(promotions, pool.provider, now),
         projection:
-          burn === null && multiplier !== 0
+          burn === null && usageFactor !== 0
             ? { ...projection, points: projection.points.slice(0, 1) }
             : projection,
         next,
       };
     });
+  const combined =
+    tab === 'all' && companionAvailable && shown.length
+      ? projectAllProviders(
+          shown.map(({ pool, burn }) => ({
+            pool,
+            burn,
+            usdPerPoint: providerPointValue(companion?.values?.values, pool.provider, promotions),
+          })),
+          now,
+          forecastEnd,
+          promotions,
+          usageFactor
+        )
+      : null;
+  const omittedNames = (reason: 'value' | 'quota') =>
+    (combined?.omitted ?? [])
+      .filter((item) => item.reason === reason)
+      .map((item) => getTypeLabel(t, item.provider))
+      .join(', ');
   const date = (at: number) =>
     new Date(at).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
   const time = (at: number) =>
@@ -106,8 +176,8 @@ export function PooledOverview({
     const minutes = Math.max(0, Math.ceil((at - now) / 60_000));
     return t('prox.in_time', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
   };
-  const totalCapacity = shown.reduce((sum, p) => sum + p.pool.capacity, 0);
-  const available = shown.reduce((sum, p) => sum + p.pool.remaining, 0);
+  const totalCapacity = shown.reduce((sum, p) => sum + p.pool.capacity * p.factor, 0);
+  const available = shown.reduce((sum, p) => sum + p.pool.remaining * p.factor, 0);
   const unknown = shown.reduce((sum, p) => sum + p.pool.unknown, 0);
   const nextResets = shown
     .flatMap(({ pool, projection }) =>
@@ -118,7 +188,7 @@ export function PooledOverview({
     .sort((a, b) => a.at - b.at);
   const forecastKnown =
     shown.length > 0 &&
-    shown.every((p) => (p.burn !== null || multiplier === 0) && !p.pool.unknown);
+    shown.every((p) => (p.burn !== null || usageFactor === 0) && !p.pool.unknown);
   const burnsKnown = shown.length > 0 && shown.every((p) => p.burn !== null && !p.pool.unknown);
   const sumBurn = shown.reduce((sum, p) => sum + (p.burn ?? 0), 0);
   return (
@@ -127,7 +197,7 @@ export function PooledOverview({
         {[
           [
             t('prox.total_capacity'),
-            `${totalCapacity}%`,
+            `${round(totalCapacity)}%`,
             t('prox.active_accounts', {
               count: pools
                 .filter((p) => tab === 'all' || p.provider === tab)
@@ -173,20 +243,20 @@ export function PooledOverview({
           ))}
         </div>
         <div className={styles.pills} aria-label={t('prox.burn_interval')}>
-          {[1, 3, 6].map((hours) => (
+          {[...SHORT_INTERVALS, ...(companionAvailable ? LONG_INTERVALS : [])].map((hours) => (
             <button
               type="button"
               key={hours}
               aria-pressed={interval === hours}
               onClick={() => setInterval(hours)}
             >
-              {hours}h
+              {hours > 24 ? `${hours / 24}d` : `${hours}h`}
             </button>
           ))}
         </div>
         <label className={styles.usage}>
           {t('prox.future_usage')}{' '}
-          <select value={multiplier} onChange={(e) => setMultiplier(Number(e.target.value))}>
+          <select value={usageFactor} onChange={(e) => setUsageFactor(Number(e.target.value))}>
             <option value={1}>{t('prox.same_now')}</option>
             <option value={0.5}>{t('prox.half_usage')}</option>
             <option value={1.5}>{t('prox.higher_usage')}</option>
@@ -244,9 +314,85 @@ export function PooledOverview({
       {!showAccounts && (
         <div className={styles.layout}>
           <div className={styles.pools}>
-            {shown.map(({ pool, history, burn, projection, next }) => {
+            {combined && (
+              <article
+                className={styles.poolCard}
+                style={{ '--provider-color': 'var(--primary-color)' } as CSSProperties}
+              >
+                <header className={styles.poolHeader}>
+                  <div>
+                    <div className={styles.provider}>
+                      <h2>{t('prox.all_providers')}</h2>
+                    </div>
+                    <div className={styles.capacity}>
+                      <strong>
+                        {combined.available === null ? '—' : `${round(combined.available)}%`}
+                      </strong>
+                      <span>{t('prox.all_providers_help')}</span>
+                    </div>
+                  </div>
+                  <dl className={styles.kpis}>
+                    <div>
+                      <dt>{t('prox.pool_empty')}</dt>
+                      <dd>
+                        {!combined.included.length
+                          ? '—'
+                          : combined.burn === null && usageFactor !== 0
+                            ? t('prox.measuring')
+                            : combined.emptyAt !== null && combined.emptyAt <= now + 14 * DAY
+                              ? time(combined.emptyAt)
+                              : t('prox.not_by', { date: date(now + 14 * DAY) })}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{t('prox.burn_last', { hours: interval })}</dt>
+                      <dd>{combined.burn === null ? '—' : `${combined.burn.toFixed(1)}%/h`}</dd>
+                    </div>
+                  </dl>
+                </header>
+                {combined.included.length > 0 && (
+                  <ProjectionChart
+                    pool={{
+                      provider: 'all',
+                      accounts: [],
+                      capacity: 100,
+                      remaining: combined.available ?? 0,
+                      unknown: 0,
+                      signature: '',
+                    }}
+                    projection={{
+                      points: combined.points,
+                      emptyAt: combined.emptyAt,
+                      firstEmptyAt: null,
+                    }}
+                    history={[]}
+                    now={now}
+                    start={start}
+                    end={end}
+                    mode={mode}
+                    burn={(combined.burn ?? 0) * usageFactor}
+                    color="var(--primary-color)"
+                    label={t('prox.all_providers')}
+                    percentBurn
+                  />
+                )}
+                {omittedNames('value') && (
+                  <p className={styles.note}>
+                    {t('prox.all_omitted_value', { providers: omittedNames('value') })}
+                  </p>
+                )}
+                {omittedNames('quota') && (
+                  <p className={styles.note}>
+                    {t('prox.all_omitted_quota', { providers: omittedNames('quota') })}
+                  </p>
+                )}
+              </article>
+            )}
+            {shown.map(({ pool, history, burn, factor, projection, next }) => {
               const complete = pool.unknown === 0;
-              const measured = complete && (burn !== null || multiplier === 0);
+              const measured = complete && (burn !== null || usageFactor === 0);
+              const promoted = activePromotions(promotions, pool.provider, now);
+              const resets = pool.provider === 'codex' ? announcements : [];
               const label = getTypeLabel(t, pool.provider);
               const icon = getAuthFileIcon(pool.provider, theme);
               const color = COLORS[pool.provider] ?? COLORS.plugin;
@@ -265,8 +411,10 @@ export function PooledOverview({
                         <span>{t('prox.account_count', { count: pool.accounts.length })}</span>
                       </div>
                       <div className={styles.capacity}>
-                        <strong>{complete ? `${Number(pool.remaining.toFixed(1))}%` : '—'}</strong>
-                        <span>{t('prox.of_capacity', { capacity: pool.capacity })}</span>
+                        <strong>{complete ? `${round(pool.remaining * factor)}%` : '—'}</strong>
+                        <span>
+                          {t('prox.of_capacity', { capacity: round(pool.capacity * factor) })}
+                        </span>
                         {pool.accounts.some((a) => a.capacity === 250) && (
                           <small>{t('prox.pro_max')}</small>
                         )}
@@ -305,6 +453,31 @@ export function PooledOverview({
                       </div>
                     </dl>
                   </header>
+                  {promoted.map((promotion) => (
+                    <p className={styles.promotion} key={`${promotion.start}-${promotion.label}`}>
+                      <strong>
+                        {t('prox.promotion_active', {
+                          multiplier: promotion.multiplier,
+                          date: time(promotion.end),
+                        })}
+                      </strong>{' '}
+                      {promotion.label}
+                    </p>
+                  ))}
+                  {resets.map((reset, i) => (
+                    <p className={styles.announcement} key={`${reset.at}-${i}`}>
+                      <strong>{t('prox.announced_reset', { date: time(reset.at) })}</strong>{' '}
+                      {reset.title} · {t('prox.announced_reset_note')}
+                      {reset.url && (
+                        <>
+                          {' '}
+                          <a href={reset.url} rel="noopener noreferrer" target="_blank">
+                            {t('prox.announced_reset_link')}
+                          </a>
+                        </>
+                      )}
+                    </p>
+                  ))}
                   {!complete ? (
                     <div className={styles.noData}>
                       {t('prox.missing', { count: pool.unknown })}
@@ -318,12 +491,18 @@ export function PooledOverview({
                       start={start}
                       end={end}
                       mode={mode}
-                      burn={burn === null ? null : burn * multiplier}
+                      burn={burn === null ? null : burn * usageFactor}
                       color={color}
+                      multiplierAt={(at) => multiplierAt(promotions, pool.provider, at)}
+                      markers={resets}
                     />
                   )}
                   {complete && !measured && (
-                    <p className={styles.note}>{t('prox.measuring_help')}</p>
+                    <p className={styles.note}>
+                      {longInterval
+                        ? t('prox.measuring_long_help', { hours: interval })
+                        : t('prox.measuring_help')}
+                    </p>
                   )}
                 </article>
               );
@@ -359,7 +538,7 @@ export function PooledOverview({
             <section className={styles.widget}>
               <h2>{t('prox.capacity_outlook')}</h2>
               <p>{t('prox.available_by_provider')}</p>
-              {shown.map(({ pool }) => (
+              {shown.map(({ pool, factor }) => (
                 <div className={styles.health} key={pool.provider}>
                   <div>
                     <span>{getTypeLabel(t, pool.provider)}</span>
@@ -380,7 +559,7 @@ export function PooledOverview({
                   <small>
                     {pool.unknown
                       ? t('prox.missing', { count: pool.unknown })
-                      : t('prox.of_capacity', { capacity: pool.capacity })}
+                      : t('prox.of_capacity', { capacity: round(pool.capacity * factor) })}
                   </small>
                 </div>
               ))}

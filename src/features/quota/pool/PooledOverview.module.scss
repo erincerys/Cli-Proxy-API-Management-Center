@@ -239,6 +239,26 @@
   fill: var(--text-secondary);
   font-size: 10px;
 }
+.markerLine {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+.promotion,
+.announcement {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+  strong {
+    color: var(--provider-color);
+    font-weight: 600;
+  }
+  a {
+    color: var(--primary-color);
+  }
+}
 .emptyText,
 .tooltip {
   fill: var(--text-primary);
@@ -398,7 +418,7 @@
   color: var(--text-primary);
   background: var(--bg-tertiary);
 }
-.overview :is(button, select, svg, summary):focus-visible {
+.overview :is(a, button, select, svg, summary):focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: 3px;
 }
