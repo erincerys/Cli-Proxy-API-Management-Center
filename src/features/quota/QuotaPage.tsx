@@ -27,6 +27,11 @@ import { ProviderTabs } from '@/features/authFiles/components/ProviderTabs';
 import { QuotaHeader } from './components/QuotaHeader';
 import { QuotaCard } from './components/QuotaCard';
 import { PooledOverview } from './pool/PooledOverview';
+import { AccountUsageBar } from './accounts/AccountUsageBar';
+import { ProviderSummaryCards } from './accounts/ProviderSummaryCards';
+import { UsageRangeSwitch } from './accounts/UsageRangeSwitch';
+import { useUsageRange } from './accounts/useUsageRange';
+import { useQuotaCompanion } from './hooks/useQuotaCompanion';
 import {
   CARD_ENTRANCE_BUDGET_MS,
   QUOTA_PAGE_SIZE,
@@ -74,6 +79,8 @@ export function QuotaPage() {
   const [showEmails, setShowEmails] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [poolNow, setPoolNow] = useState(() => Date.now());
+  const companion = useQuotaCompanion(connectionStatus === 'connected');
+  const [usageRange, setUsageRange] = useUsageRange();
   const searchInputRef = useRef<HTMLInputElement>(null);
   // 页头 + tabs 的入场级联（标题 → meta → 动作 → tabs，级差 70ms）
   const revealRef = useRevealGroup<HTMLDivElement>();
@@ -397,7 +404,16 @@ export function QuotaPage() {
           onToggleAccounts={() => setShowAccounts(!showAccounts)}
           autoRefresh={autoRefresh}
           onToggleRefresh={() => setAutoRefresh(!autoRefresh)}
+          companion={companion}
         />
+
+        {showAccounts && !loading && filteredEntries.length > 0 && (
+          <ProviderSummaryCards
+            entries={filteredEntries}
+            quotaFor={getQuota}
+            now={Math.max(poolNow, tick)}
+          />
+        )}
 
         {showAccounts && (
           <div className={styles.toolbar}>
@@ -427,6 +443,9 @@ export function QuotaPage() {
                 </button>
               )}
             </div>
+            {companion.available && (
+              <UsageRangeSwitch range={usageRange} onChange={setUsageRange} />
+            )}
             <div className={styles.sort}>
               <Select
                 value={sortMode}
@@ -486,6 +505,16 @@ export function QuotaPage() {
                   canRefresh={canUseActions && !entry.file.disabled}
                   resetting={resettingQuotaName === getQuotaCacheKey(entry.file)}
                   entranceDelayMs={cardEntranceDelay(index)}
+                  usageSlot={
+                    companion.available ? (
+                      <AccountUsageBar
+                        entry={entry}
+                        range={usageRange}
+                        values={companion.values?.values}
+                        enabled={companion.available}
+                      />
+                    ) : undefined
+                  }
                   onRefresh={() => {
                     const generation = sessionGeneration;
                     void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type]).finally(() => {
