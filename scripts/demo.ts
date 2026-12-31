@@ -220,6 +220,199 @@ const server = Bun.serve({
         { headers: { 'content-type': 'text/yaml' } }
       );
     if (path === '/v8/management/credentials') return json({ files: entries.map((e) => e.file) });
+    if (path === '/v0/management/quota-companion/status')
+      return json({
+        version: 1,
+        plugin_version: '0.1.0-demo',
+        sources: {
+          antigravity: {
+            last_success: new Date(now - 2 * 60_000).toISOString(),
+            last_error: '',
+            age_seconds: 120,
+            stale: false,
+          },
+          keeper: {
+            last_success: new Date(now - 60_000).toISOString(),
+            last_error: '',
+            age_seconds: 60,
+            stale: false,
+          },
+          announcements: {
+            last_success: new Date(now - 5 * 60_000).toISOString(),
+            last_error: '',
+            age_seconds: 300,
+            stale: false,
+          },
+          promotions: {
+            last_success: new Date(now - 60_000).toISOString(),
+            last_error: '',
+            age_seconds: 60,
+            stale: false,
+            invalid: [],
+          },
+        },
+      });
+    if (path === '/v0/management/quota-companion/readings')
+      return json({
+        version: 1,
+        stale: false,
+        error: '',
+        readings: [
+          {
+            provider: 'antigravity',
+            auth_index: 'antigravity-demo-1',
+            observed_at: new Date(now - 2 * 60_000).toISOString(),
+            windows: [
+              {
+                id: 'gemini-5h',
+                label: 'Gemini 5h',
+                scope: 'gemini',
+                period_hours: 5,
+                used_percent: 38,
+                resets_at: new Date(now + 2 * HOUR).toISOString(),
+              },
+              {
+                id: 'gemini-weekly',
+                label: 'Gemini weekly',
+                scope: 'gemini',
+                period_hours: 168,
+                used_percent: 100,
+                resets_at: new Date(now + 42 * HOUR).toISOString(),
+              },
+              {
+                id: '3p-5h',
+                label: 'Claude+GPT 5h',
+                scope: '3p',
+                period_hours: 5,
+                used_percent: 14,
+                resets_at: new Date(now + 4 * HOUR).toISOString(),
+              },
+              {
+                id: '3p-weekly',
+                label: 'Claude+GPT weekly',
+                scope: '3p',
+                period_hours: 168,
+                used_percent: 62,
+                resets_at: new Date(now + 96 * HOUR).toISOString(),
+              },
+            ],
+          },
+        ],
+      });
+    if (path === '/v0/management/quota-companion/history')
+      return json({
+        version: 1,
+        stale: false,
+        error: '',
+        cycles: [
+          // Recent 5h window with an idle gap before it
+          {
+            window: 'five_hour',
+            start: new Date(now - 20 * HOUR).toISOString(),
+            end: new Date(now - 15 * HOUR).toISOString(),
+            peak_percent: 64,
+            points: [
+              [new Date(now - 20 * HOUR).toISOString(), 8],
+              [new Date(now - 18 * HOUR).toISOString(), 42],
+              [new Date(now - 16 * HOUR).toISOString(), 64],
+            ],
+          },
+          {
+            window: 'five_hour',
+            start: new Date(now - 4 * HOUR).toISOString(),
+            end: new Date(now + HOUR).toISOString(),
+            peak_percent: 87,
+            points: [
+              [new Date(now - 4 * HOUR).toISOString(), 12],
+              [new Date(now - 2 * HOUR).toISOString(), 55],
+              [new Date(now - 30 * 60_000).toISOString(), 87],
+            ],
+          },
+          // Spent week with two resets on one account
+          {
+            window: 'seven_day',
+            start: new Date(now - 14 * 24 * HOUR).toISOString(),
+            end: new Date(now - 7 * 24 * HOUR).toISOString(),
+            peak_percent: 100,
+            points: [
+              [new Date(now - 14 * 24 * HOUR).toISOString(), 0],
+              [new Date(now - 11 * 24 * HOUR).toISOString(), 68],
+              [new Date(now - 8 * 24 * HOUR).toISOString(), 100],
+            ],
+          },
+          {
+            window: 'seven_day',
+            start: new Date(now - 7 * 24 * HOUR).toISOString(),
+            end: new Date(now).toISOString(),
+            peak_percent: 96,
+            points: [
+              [new Date(now - 7 * 24 * HOUR).toISOString(), 0],
+              [new Date(now - 4 * 24 * HOUR).toISOString(), 52],
+              [new Date(now - 2 * 24 * HOUR).toISOString(), 96],
+            ],
+          },
+        ],
+      });
+    if (path === '/v0/management/quota-companion/values')
+      return json({
+        version: 1,
+        stale: false,
+        error: '',
+        values: [
+          {
+            provider: 'claude',
+            window: 'seven_day',
+            usd_per_point: 0.42,
+            sample_points: 68,
+            from: new Date(now - 14 * 24 * HOUR).toISOString(),
+            to: new Date(now).toISOString(),
+          },
+          {
+            provider: 'codex',
+            window: 'seven_day',
+            usd_per_point: 0.35,
+            sample_points: 54,
+            from: new Date(now - 14 * 24 * HOUR).toISOString(),
+            to: new Date(now).toISOString(),
+          },
+          {
+            provider: 'antigravity',
+            window: 'gemini-weekly',
+            usd_per_point: null,
+            sample_points: 3,
+            from: new Date(now - 2 * 24 * HOUR).toISOString(),
+            to: new Date(now).toISOString(),
+          },
+        ],
+      });
+    if (path === '/v0/management/quota-companion/announcements')
+      return json({
+        version: 1,
+        stale: false,
+        error: '',
+        fetched_at: new Date(now - 5 * 60_000).toISOString(),
+        announcements: [
+          {
+            at: new Date(now + 18 * HOUR).toISOString(),
+            title: 'Scheduled Codex weekly quota reset',
+            url: 'https://codex-resets.com',
+          },
+        ],
+      });
+    if (path === '/v0/management/quota-companion/promotions')
+      return json({
+        version: 1,
+        promotions: [
+          {
+            provider: 'claude',
+            multiplier: 1.5,
+            start: new Date(now - 6 * HOUR).toISOString(),
+            end: new Date(now + 30 * HOUR).toISOString(),
+            label: 'Demo 1.5x capacity boost',
+          },
+        ],
+        invalid: [],
+      });
     if (path === '/v8/management/requests/api-call' && request.method === 'POST') {
       const operation = (await request.json()) as {
         url: string;

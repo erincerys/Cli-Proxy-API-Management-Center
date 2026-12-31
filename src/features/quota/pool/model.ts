@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { multiplierAt, promotionSteps, type Promotion } from './promotions';
 
 /** Quota points: an ordinary account is 100; configured Pro Max is 250. */
 export const HOUR = 3_600_000;
@@ -38,8 +39,10 @@ export interface Sample {
 export interface Vertex {
   at: number;
   value: number;
-  kind: 'now' | 'drain' | 'reset' | 'empty';
+  kind: 'now' | 'drain' | 'reset' | 'empty' | 'promotion';
   boost?: number;
+  /** Capacity multiplier in force from this vertex, when it is not 1. */
+  multiplier?: number;
 }
 export interface Projection {
   points: Vertex[];
@@ -83,18 +86,14 @@ export function aggregate(accounts: PoolAccount[], now: number): Pool[] {
 }
 
 /**
- * Event-driven simulation, without a sampled time grid. Consumption is routed to
- * the available account with the earliest known reset (stable identity tie-break).
- * Every applicable window on that account spends the same normalized quota points.
- * A reset refreshes its own window; only the resulting effective gain is added.
+ * Mutable copy of a pool for event-driven simulation, in unpromoted quota points.
+ * Consumption is routed to the available account with the earliest known reset
+ * (stable identity tie-break). Every applicable window on that account spends the
+ * same normalized quota points. A reset refreshes its own window.
  * Short rolling windows have ONE known event: inventing 67 future sessions would
  * create false capacity. Weekly/calendar recurrence is an explicit input assumption.
  */
-export function project(pool: Pool, now: number, until: number, burn: number): Projection {
-  if (!Number.isFinite(now) || !Number.isFinite(until) || until < now || pool.unknown) {
-    return { points: [], emptyAt: null, firstEmptyAt: null };
-  }
-  const rate = Number.isFinite(burn) ? Math.max(0, burn) : 0;
+export function createSimulation(pool: Pool, now: number, until: number) {
   const accounts = pool.accounts.map((a) => ({ ...a, windows: a.windows.map((w) => ({ ...w })) }));
   const events = new Map<number, { account: number; window: number }[]>();
   accounts.forEach((account, ai) => {
@@ -116,15 +115,11 @@ export function project(pool: Pool, now: number, until: number, burn: number): P
     }
   });
   const total = (at: number) => accounts.reduce((sum, account) => sum + available(account, at), 0);
-  let cursor = now;
-  let value = total(now);
-  let emptyAt: number | null = value <= 0 ? now : null;
-  let firstEmptyAt: number | null = null;
-  const points: Vertex[] = [{ at: now, value, kind: 'now' }];
-  const drainTo = (end: number) => {
-    const startValue = value;
-    let spend = rate * ((end - cursor) / HOUR);
+  /** Spend up to `points`; `firstDrainedAfter` is the spend that emptied the first account. */
+  const spend = (points: number, cursor: number) => {
+    let left = points;
     let spent = 0;
+    let firstDrainedAfter: number | null = null;
     const sorted = [...accounts].sort((a, b) => {
       const next = (account: PoolAccount) =>
         Math.min(
@@ -141,34 +136,25 @@ export function project(pool: Pool, now: number, until: number, burn: number): P
       return next(a) - next(b) || a.id.localeCompare(b.id);
     });
     for (const account of sorted) {
-      const left = available(account, cursor);
-      const used = Math.min(left, spend);
-      if (left > 0 && used >= left && rate > 0 && firstEmptyAt === null) {
-        firstEmptyAt = cursor + ((spent + left) / rate) * HOUR;
+      const remaining = available(account, cursor);
+      const used = Math.min(remaining, left);
+      if (remaining > 0 && used >= remaining && firstDrainedAfter === null) {
+        firstDrainedAfter = spent + remaining;
       }
       account.windows.forEach((window) => {
         window.remaining = clamp(window.remaining - used, account.capacity);
       });
-      spend -= used;
+      left -= used;
       spent += used;
     }
-    value = Math.max(0, startValue - spent);
-    if (rate > 0 && startValue > 0 && rate * ((end - cursor) / HOUR) >= startValue) {
-      const at = cursor + (startValue / rate) * HOUR;
-      if (emptyAt === null) emptyAt = at;
-      points.push({ at, value: 0, kind: 'empty' });
-    }
-    if (end > cursor) points.push({ at: end, value, kind: 'drain' });
-    cursor = end;
+    return { spent, firstDrainedAfter };
   };
-  for (const [at, resets] of [...events].sort(([a], [b]) => a - b)) {
-    drainTo(at);
-    const before = value;
-    for (const reset of resets) {
-      const account = accounts[reset.account];
-      if (reset.window < 0) account.blockedUntil = undefined;
+  const reset = (at: number) => {
+    for (const event of events.get(at) ?? []) {
+      const account = accounts[event.account];
+      if (event.window < 0) account.blockedUntil = undefined;
       else {
-        const refreshed = account.windows[reset.window];
+        const refreshed = account.windows[event.window];
         refreshed.remaining = account.capacity;
         // Macro forecast: a known calendar renewal also releases elapsed shorter
         // sessions. This is an explicit sustained-usage scenario, not a promise
@@ -186,8 +172,73 @@ export function project(pool: Pool, now: number, until: number, burn: number): P
         }
       }
     }
-    value = Math.min(pool.capacity, total(at));
-    if (value - before > 0.00001) points.push({ at, value, kind: 'reset', boost: value - before });
+  };
+  return { resetTimes: [...events.keys()], total, spend, reset };
+}
+
+/**
+ * Event-driven projection, without a sampled time grid. `burn` is demand in
+ * unpromoted points per hour; vertex values are points including any promotion
+ * multiplier, which changes in steps at promotion start and end.
+ */
+export function project(
+  pool: Pool,
+  now: number,
+  until: number,
+  burn: number,
+  promotions: readonly Promotion[] = []
+): Projection {
+  if (!Number.isFinite(now) || !Number.isFinite(until) || until < now || pool.unknown) {
+    return { points: [], emptyAt: null, firstEmptyAt: null };
+  }
+  const rate = Number.isFinite(burn) ? Math.max(0, burn) : 0;
+  const simulation = createSimulation(pool, now, until);
+  let cursor = now;
+  let factor = multiplierAt(promotions, pool.provider, now);
+  // Kept in unpromoted points; `vertex` applies the multiplier.
+  let value = simulation.total(now);
+  let emptyAt: number | null = value <= 0 ? now : null;
+  let firstEmptyAt: number | null = null;
+  const vertex = (at: number, base: number, kind: Vertex['kind']): Vertex => ({
+    at,
+    value: base * factor,
+    kind,
+    ...(factor === 1 ? {} : { multiplier: factor }),
+  });
+  const points: Vertex[] = [vertex(now, value, 'now')];
+  const drainTo = (end: number) => {
+    const startValue = value;
+    const baseRate = rate / factor;
+    const demand = baseRate * ((end - cursor) / HOUR);
+    const { spent, firstDrainedAfter } = simulation.spend(demand, cursor);
+    if (baseRate > 0 && firstDrainedAfter !== null && firstEmptyAt === null) {
+      firstEmptyAt = cursor + (firstDrainedAfter / baseRate) * HOUR;
+    }
+    value = Math.max(0, startValue - spent);
+    if (baseRate > 0 && startValue > 0 && demand >= startValue) {
+      const at = cursor + (startValue / baseRate) * HOUR;
+      if (emptyAt === null) emptyAt = at;
+      points.push(vertex(at, 0, 'empty'));
+    }
+    if (end > cursor) points.push(vertex(end, value, 'drain'));
+    cursor = end;
+  };
+  const events = new Set([
+    ...simulation.resetTimes,
+    ...promotionSteps(promotions, pool.provider, now, until),
+  ]);
+  for (const at of [...events].sort((a, b) => a - b)) {
+    drainTo(at);
+    const before = value;
+    const nextFactor = multiplierAt(promotions, pool.provider, at);
+    if (nextFactor !== factor) {
+      factor = nextFactor;
+      points.push(vertex(at, before, 'promotion'));
+    }
+    simulation.reset(at);
+    value = Math.min(pool.capacity, simulation.total(at));
+    const boost = (value - before) * factor;
+    if (boost > 0.00001) points.push({ ...vertex(at, value, 'reset'), boost });
   }
   drainTo(until);
   return { points, emptyAt, firstEmptyAt };

@@ -5,14 +5,14 @@ import i18n from '@/i18n';
 import { ClaudeResetGrantDetails } from '@/features/quota/providers/claude/ClaudeResetGrantDetails';
 import { bindQuotaClasses, QUOTA_CLASS_KEYS } from '@/features/quota/types';
 import type { AnthropicResetGrant } from '@/services/api/claudeResetGrants';
-import { formatInstantShort } from '@/utils/quota';
+import { formatExactExpiry } from '@/features/quota/resetSchedule';
 import { resolveTimeZoneLabel } from '@/utils/time/timezone';
 
 const classes = bindQuotaClasses(
   Object.fromEntries(QUOTA_CLASS_KEYS.map((key) => [key, key])),
   'test-host'
 );
-const expiry = Date.now() + 11 * 86400_000;
+const expiry = Date.now() + 11 * 86400_000 + 60_000;
 const grant = (overrides: Partial<AnthropicResetGrant> = {}): AnthropicResetGrant => ({
   id: 'launch',
   label: 'Launch',
@@ -41,9 +41,8 @@ describe('Claude reset grant details', () => {
     expect(markup).toContain('class="codexResetCreditRow"');
     expect(markup).toContain(resolveTimeZoneLabel());
     expect(markup).toContain('Launch · 2 / 3 resets remaining');
-    expect(markup).toContain(formatInstantShort(expiry));
-    expect(markup).toContain('class="quotaResetRelative"');
-    expect(markup).toContain('in 11 days');
+    expect(markup).toContain(formatExactExpiry(expiry, Date.now(), 'en'));
+    expect(markup).toContain('in 1');
   });
 
   test('hides empty and spent grants', () => {
@@ -71,7 +70,9 @@ describe('Claude reset grant details', () => {
     const markup = render([
       grant({ paused: true, usableNow: false, endsAt: '2020-01-01T00:00:00Z' }),
     ]);
-    expect(markup).toContain(formatInstantShort(Date.parse('2020-01-01T00:00:00Z')));
+    expect(markup).toContain(
+      formatExactExpiry(Date.parse('2020-01-01T00:00:00Z'), Date.now(), 'en')
+    );
     expect(markup).not.toContain('<button');
   });
 

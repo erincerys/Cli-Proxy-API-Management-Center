@@ -1,0 +1,170 @@
+@use '../../../styles/variables' as *;
+
+.ranges {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+
+  button {
+    padding: 3px 10px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    cursor: pointer;
+
+    &[aria-pressed='true'] {
+      background: var(--floating-surface, var(--bg-primary));
+      border-color: var(--border-hover);
+      color: var(--text-primary);
+    }
+  }
+}
+
+.usage {
+  position: relative;
+  height: 4px;
+  margin-top: 0;
+  background: transparent;
+  border-radius: 13px 13px 0 0;
+}
+
+.usageEmpty {
+  margin-top: $spacing-sm;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 2px;
+  opacity: 0.9;
+  box-shadow: inset -1.5px 0 0 var(--bg-primary);
+
+  &:hover,
+  &:focus-visible {
+    z-index: 3;
+    opacity: 1;
+    outline: 2px solid var(--text-primary);
+
+    .tooltip {
+      display: block;
+    }
+  }
+}
+
+.tooltip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 240px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--floating-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: var(--floating-shadow);
+  pointer-events: none;
+}
+
+.tooltipStart {
+  left: 0;
+  transform: none;
+}
+
+.tooltipEnd {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.low {
+  background: var(--viz-success);
+}
+
+.medium {
+  background: var(--quota-medium-color);
+}
+
+.high {
+  background: color-mix(in srgb, var(--quota-medium-color) 45%, var(--viz-failure));
+}
+
+.critical {
+  background: var(--viz-failure);
+}
+
+.summaries {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: $spacing-md;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-sm;
+  padding: $spacing-md;
+  border: 1px solid var(--border-color);
+  border-radius: $radius-lg;
+  background: var(--bg-primary);
+}
+
+.summaryHead {
+  display: flex;
+  justify-content: space-between;
+  gap: $spacing-sm;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  h3 {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-primary);
+  }
+}
+
+.pieces {
+  display: flex;
+  gap: 4px;
+  height: 4px;
+}
+
+.piece {
+  flex: 1;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  border-radius: 999px;
+  overflow: hidden;
+
+  span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+  }
+}
+
+.summaryLine,
+.banked {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.banked {
+  padding: 0;
+  list-style: none;
+}

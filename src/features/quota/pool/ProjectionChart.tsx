@@ -24,6 +24,10 @@ export function ProjectionChart({
   mode,
   burn,
   color,
+  multiplierAt = () => 1,
+  markers = [],
+  label,
+  percentBurn = false,
 }: {
   pool: Pool;
   projection: Projection;
@@ -34,6 +38,14 @@ export function ProjectionChart({
   mode: ChartMode;
   burn: number | null;
   color: string;
+  /** Promotion multiplier at an instant; recorded samples are unpromoted points. */
+  multiplierAt?: (at: number) => number;
+  /** Announced events to mark on the time axis. Titles are plain text. */
+  markers?: { at: number; title: string }[];
+  /** Replaces the provider name in the accessible label. */
+  label?: string;
+  /** The pool is measured in percent, so burn rates carry a percent sign. */
+  percentBurn?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const id = useId().replace(/:/g, '');
@@ -47,7 +59,7 @@ export function ProjectionChart({
   const rateOf = (v: number) => (mode === 'drain' ? (v / pool.capacity) * 100 : v);
   const values =
     mode === 'remaining'
-      ? recorded.map((s) => ({ at: s.at, value: s.remaining }))
+      ? recorded.map((s) => ({ at: s.at, value: s.remaining * multiplierAt(s.at) }))
       : recorded.flatMap((s, i) => {
           const prev = recorded[i - 1];
           const dt = prev ? s.at - prev.at : 0;
@@ -59,20 +71,29 @@ export function ProjectionChart({
             (prev.resetAt && prev.resetAt > prev.at && prev.resetAt <= s.at)
           )
             return [];
-          return [{ at: s.at, value: rateOf(((prev.remaining - s.remaining) * HOUR) / dt) }];
+          const rate = rateOf(((prev.remaining - s.remaining) * HOUR) / dt);
+          return [{ at: s.at, value: mode === 'burn' ? rate * multiplierAt(s.at) : rate }];
         });
+  // `burn` is demand; promotions change the capacity it is a share of.
+  const demandOf = (p: Vertex) =>
+    mode === 'drain' ? rateOf(burn ?? 0) / (p.multiplier ?? 1) : (burn ?? 0);
   const future: Vertex[] =
     mode === 'remaining'
       ? projection.points
       : projection.points.flatMap((p) => {
-          const value = p.value <= 0 ? 0 : rateOf(burn ?? 0);
+          const value = p.value <= 0 ? 0 : demandOf(p);
           const point = { ...p, value, boost: undefined };
-          return p.kind === 'empty' ? [{ ...point, value: rateOf(burn ?? 0) }, point] : [point];
+          return p.kind === 'empty' ? [{ ...point, value: demandOf(p) }, point] : [point];
         });
   const max =
     mode === 'remaining'
-      ? pool.capacity
-      : Math.max(1, rateOf(burn ?? 0) * 1.3, ...values.map((v) => v.value * 1.1));
+      ? Math.max(pool.capacity, ...future.map((p) => p.value), ...values.map((v) => v.value))
+      : Math.max(
+          1,
+          rateOf(burn ?? 0) * 1.3,
+          ...future.map((p) => p.value * 1.1),
+          ...values.map((v) => v.value * 1.1)
+        );
   const y = (v: number) => bottom - (v / max) * (bottom - top);
   const line = (rows: { at: number; value: number }[], gaps: boolean) =>
     rows
@@ -134,7 +155,7 @@ export function ProjectionChart({
         viewBox="0 0 1000 312"
         preserveAspectRatio="none"
         role="img"
-        aria-label={t('prox.chart_label', { provider: pool.provider })}
+        aria-label={t('prox.chart_label', { provider: label ?? pool.provider })}
         tabIndex={0}
         onPointerMove={(event) => {
           const bounds = event.currentTarget.getBoundingClientRect();
@@ -155,7 +176,7 @@ export function ProjectionChart({
           }
         }}
       >
-        <title>{t('prox.chart_label', { provider: pool.provider })}</title>
+        <title>{t('prox.chart_label', { provider: label ?? pool.provider })}</title>
         <desc>{t('prox.assumptions')}</desc>
         <defs>
           <clipPath id={`${id}-clip`}>
@@ -171,7 +192,7 @@ export function ProjectionChart({
             <line x1={left} x2={right} y1={y(v)} y2={y(v)} className={styles.guide} />
             <text x={left - 12} y={y(v) + 4} textAnchor="end" className={styles.axis}>
               {Number(v.toFixed(1))}
-              {mode === 'burn' ? '' : '%'}
+              {mode === 'burn' && !percentBurn ? '' : '%'}
               {mode !== 'remaining' ? '/h' : ''}
             </text>
           </g>
@@ -239,6 +260,21 @@ export function ProjectionChart({
             )}
           </g>
         )}
+        {markers
+          .filter((marker) => marker.at >= start && marker.at <= end)
+          .map((marker, index) => (
+            <g key={`marker-${marker.at}-${index}`}>
+              <title>{`${marker.title} · ${formatDate(marker.at)}`}</title>
+              <line
+                x1={x(marker.at)}
+                x2={x(marker.at)}
+                y1={top}
+                y2={bottom}
+                className={styles.markerLine}
+              />
+              <path d={`M${x(marker.at) - 5},${top - 8}h10l-5,8z`} fill={color} />
+            </g>
+          ))}
         {visibleResets.map((p) => (
           <circle key={`event-${p.at}`} cx={x(p.at)} cy={y(p.value)} r="2" fill={color}>
             <title>{`+${Math.round(p.boost ?? 0)}% · ${formatDate(p.at)}`}</title>
@@ -311,7 +347,7 @@ export function ProjectionChart({
               className={styles.tooltip}
             >
               {formatDate(hover)} · {hoveredValue.toFixed(1)}
-              {mode === 'burn' ? '' : '%'}
+              {mode === 'burn' && !percentBurn ? '' : '%'}
               {mode === 'remaining' ? '' : '/h'} ·{' '}
               {t(hover <= now ? 'prox.recorded' : 'prox.projected')}
             </text>
@@ -320,10 +356,12 @@ export function ProjectionChart({
       </svg>
       <div className={styles.legend}>
         <span>{t('prox.pool')}</span>
-        <span>
-          <i style={{ background: color }} />
-          {t('prox.recorded')}
-        </span>
+        {recorded.length > 0 && (
+          <span>
+            <i style={{ background: color }} />
+            {t('prox.recorded')}
+          </span>
+        )}
         <span>
           <i style={{ borderColor: color }} />
           {t('prox.projected')}

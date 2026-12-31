@@ -3,11 +3,11 @@
  * Numbers already on screen stay visible while refreshing or after a failed read.
  */
 
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconRefreshCw } from '@/components/ui/icons';
 import { useNow } from '@/hooks/useNow';
-import type { DevinQuotaState, ResolvedTheme } from '@/types';
+import type { ClaudeQuotaState, DevinQuotaState, ResolvedTheme } from '@/types';
 import { formatRelativeInstant, resolveQuotaErrorMessage } from '@/utils/quota';
 import { getQuotaDisplayName } from '@/utils/quota/identity';
 import {
@@ -21,6 +21,7 @@ import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
 import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
 import { ClaudeResetGrantDetails } from '../providers/claude/ClaudeResetGrantDetails';
+import { ClaudeResetBadgeContext } from '../providers/claude/resetBadgeContext';
 import { hasQuotaData } from '../hooks/useQuotaBatchLoader';
 import { parseQuotaTimestamp, resolveQuotaReading } from '../pool/normalize';
 import bodyStyles from './QuotaBody.module.scss';
@@ -38,6 +39,8 @@ export type QuotaCardProps = {
   resetting: boolean;
   /** Initial cascade delay; null disables entrance motion for later mounts. */
   entranceDelayMs?: number | null;
+  /** Page-owned usage history, shown under the quota rows. */
+  usageSlot?: ReactNode;
   onRefresh: () => void;
   onReset: () => void;
 };
@@ -95,7 +98,8 @@ export function QuotaCard(props: QuotaCardProps) {
     entry.type === 'claude' && status !== 'idle',
     !canRefresh || loading || resetting,
     quota,
-    onRefresh
+    onRefresh,
+    (shownQuota as ClaudeQuotaState | undefined)?.windows
   );
   const providerType =
     entry.type === 'plugin'
@@ -160,6 +164,7 @@ export function QuotaCard(props: QuotaCardProps) {
       className={`${styles.card} ${mountEntranceDelayMs === null ? '' : styles.cardEnter}`}
       style={entranceStyle}
     >
+      {props.usageSlot && <div className={styles.topBorderBar}>{props.usageSlot}</div>}
       <header className={styles.head}>
         <span
           className={styles.iconWrap}
@@ -206,12 +211,24 @@ export function QuotaCard(props: QuotaCardProps) {
                 {t(`${adapter.i18nPrefix}.loading`)}
               </div>
             )}
-            <adapter.Body
-              quota={shownQuota}
-              classes={quotaClasses}
-              planItems={claudePlanItems}
-              afterPlan={claudeAfterPlan}
-            />
+            <ClaudeResetBadgeContext.Provider
+              value={
+                showClaudeReset
+                  ? {
+                      grants: claudeReset.grants,
+                      canConfirm: claudeReset.canConfirmFor,
+                      confirm: claudeReset.confirmFor,
+                    }
+                  : null
+              }
+            >
+              <adapter.Body
+                quota={shownQuota}
+                classes={quotaClasses}
+                planItems={claudePlanItems}
+                afterPlan={claudeAfterPlan}
+              />
+            </ClaudeResetBadgeContext.Provider>
             {status === 'error' && errorStrip}
           </>
         ) : status === 'idle' ? (
