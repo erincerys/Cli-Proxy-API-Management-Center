@@ -27,6 +27,7 @@ import { ProviderTabs } from '@/features/authFiles/components/ProviderTabs';
 import { QuotaHeader } from './components/QuotaHeader';
 import { QuotaCard } from './components/QuotaCard';
 import { PooledOverview } from './pool/PooledOverview';
+import { mergeCompanionReadingsIntoFiles } from './pool/normalize';
 import { AccountUsageBar } from './accounts/AccountUsageBar';
 import { ProviderSummaryCards } from './accounts/ProviderSummaryCards';
 import { UsageRangeSwitch } from './accounts/UsageRangeSwitch';
@@ -181,9 +182,20 @@ export function QuotaPage() {
   const tick = useNow();
   const sortNow = sortMode === 'default' ? 0 : tick;
 
-  const entries = useMemo(() => classifyQuotaFiles(files), [files]);
+  const effectiveFiles = useMemo(
+    () =>
+      companion.available && companion.readings?.readings?.length
+        ? mergeCompanionReadingsIntoFiles(files, companion.readings.readings)
+        : files,
+    [files, companion.available, companion.readings]
+  );
+
+  const entries = useMemo(() => classifyQuotaFiles(effectiveFiles), [effectiveFiles]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
-  const visibleTabIds = useMemo<string[]>(() => buildVisibleTabIds(files), [files]);
+  const visibleTabIds = useMemo<string[]>(
+    () => buildVisibleTabIds(effectiveFiles),
+    [effectiveFiles]
+  );
 
   useEffect(() => {
     if (filesGeneration !== sessionGeneration) return;

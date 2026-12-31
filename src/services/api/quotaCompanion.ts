@@ -51,6 +51,7 @@ export interface CompanionReading {
   auth_index: string;
   observed_at: string;
   windows: CompanionWindow[];
+  signals?: Record<string, string>;
 }
 
 export interface CompanionReadingsResponse {
