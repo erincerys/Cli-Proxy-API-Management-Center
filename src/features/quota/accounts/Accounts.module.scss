@@ -28,10 +28,10 @@
 
 .usage {
   position: relative;
-  height: 5px;
-  margin-top: $spacing-sm;
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border-radius: 999px;
+  height: 4px;
+  margin-top: 0;
+  background: transparent;
+  border-radius: 13px 13px 0 0;
 }
 
 .usageEmpty {
@@ -45,13 +45,13 @@
   top: 0;
   bottom: 0;
   min-width: 2px;
-  border-radius: 999px;
-  opacity: 0.85;
+  border-radius: 2px;
+  opacity: 0.9;
   box-shadow: inset -1.5px 0 0 var(--bg-primary);
 
   &:hover,
   &:focus-visible {
-    z-index: 2;
+    z-index: 3;
     opacity: 1;
     outline: 2px solid var(--text-primary);
 
@@ -64,7 +64,8 @@
 .tooltip {
   display: none;
   position: absolute;
-  bottom: calc(100% + 6px);
+  top: calc(100% + 6px);
+  bottom: auto;
   left: 50%;
   transform: translateX(-50%);
   width: max-content;

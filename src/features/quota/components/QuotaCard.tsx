@@ -164,6 +164,7 @@ export function QuotaCard(props: QuotaCardProps) {
       className={`${styles.card} ${mountEntranceDelayMs === null ? '' : styles.cardEnter}`}
       style={entranceStyle}
     >
+      {props.usageSlot && <div className={styles.topBorderBar}>{props.usageSlot}</div>}
       <header className={styles.head}>
         <span
           className={styles.iconWrap}
@@ -256,7 +257,6 @@ export function QuotaCard(props: QuotaCardProps) {
             <div className={styles.idleHint}>{emptyHint}</div>
           </>
         )}
-        {props.usageSlot}
       </div>
 
       {(status !== 'idle' || hasNumbers) && (

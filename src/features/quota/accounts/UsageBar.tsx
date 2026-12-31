@@ -42,7 +42,7 @@ export function UsageBar({ cycles, range, provider, values, nowMs }: UsageBarPro
       .join(' · ');
 
   if (!segments.length) {
-    return <div className={styles.usageEmpty}>{t('quota_accounts.usage_empty')}</div>;
+    return null;
   }
 
   return (
