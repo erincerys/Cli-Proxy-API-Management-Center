@@ -35,10 +35,6 @@ export function SectionNetwork({
       value: 'fill-first',
       label: t('config_management.visual.sections.network.strategy_fill_first'),
     },
-    {
-      value: 'fill-most-used',
-      label: t('config_management.visual.sections.network.strategy_fill_most_used'),
-    },
   ];
 
   const disableImageGenerationOptions: Array<{ value: DisableImageGeneration; label: string }> = [
@@ -122,7 +118,13 @@ export function SectionNetwork({
         <SelectSetting
           fieldId="routingStrategy"
           label={t('config_management.visual.sections.network.routing_strategy')}
-          description={t('config_management.visual.sections.network.routing_strategy_hint')}
+          description={
+            <>
+              {t('config_management.visual.sections.network.routing_strategy_hint')}
+              <br />
+              {t('config_management.visual.sections.network.routing_strategy_companion_note')}
+            </>
+          }
           value={values.routingStrategy}
           options={routingStrategyOptions}
           disabled={disabled}

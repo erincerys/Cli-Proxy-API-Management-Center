@@ -1,4 +1,5 @@
 import type {
+  AuthFileItem,
   ClaudeQuotaState,
   CodexQuotaState,
   CodexQuotaWindow,
@@ -8,7 +9,9 @@ import type {
   AntigravityQuotaState,
   XaiQuotaState,
 } from '@/types';
+import type { CompanionReading } from '@/services/api/quotaCompanion';
 import { readPassiveQuotaWindows } from '@/services/api/quotaSignals';
+import { normalizeAuthIndex } from '@/utils/authIndex';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { formatInstantShort } from '@/utils/quota/relativeTime';
 import { parseIsoToMs } from '@/utils/quota/resetInstants';
@@ -31,6 +34,49 @@ const readStoredObservedAt = (quota: unknown): number | null => {
   const fields = quota as Record<string, unknown>;
   return parseQuotaTimestamp(fields.observed_at) ?? parseQuotaTimestamp(fields.observedAt);
 };
+
+/**
+ * Overlay Quota Companion's Claude/Codex signals on files whose stored quota is
+ * older or undated. Returns `files` itself when nothing changes.
+ */
+export function mergeCompanionReadingsIntoFiles(
+  files: AuthFileItem[],
+  readings: readonly CompanionReading[]
+): AuthFileItem[] {
+  const newest = new Map<string, { reading: CompanionReading; observedMs: number }>();
+  for (const reading of readings) {
+    const provider = reading.provider.toLowerCase();
+    if (provider !== 'claude' && provider !== 'codex') continue;
+    const observedMs = parseQuotaTimestamp(reading.observed_at);
+    if (!reading.auth_index || observedMs === null) continue;
+    if (!reading.signals || Object.keys(reading.signals).length === 0) continue;
+    const key = `${provider}:${reading.auth_index}`;
+    const known = newest.get(key);
+    if (!known || observedMs > known.observedMs) newest.set(key, { reading, observedMs });
+  }
+
+  let changed = false;
+  const merged = files.map((file) => {
+    const provider = String(file.type ?? file.provider ?? '')
+      .trim()
+      .toLowerCase();
+    const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
+    const match = newest.get(`${provider}:${authIndex}`);
+    if (!match) return file;
+    const storedMs = readStoredObservedAt(file.quota);
+    if (storedMs !== null && match.observedMs <= storedMs) return file;
+    changed = true;
+    const stored = file.quota as { signals?: Record<string, unknown> } | null | undefined;
+    return {
+      ...file,
+      quota: {
+        observed_at: match.reading.observed_at,
+        signals: { ...stored?.signals, ...match.reading.signals },
+      },
+    };
+  });
+  return changed ? merged : files;
+}
 
 /**
  * Claude/Codex windows to show: the newer of the stored and the fetched reading.

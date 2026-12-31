@@ -15,20 +15,21 @@ describe('visual config routing strategy', () => {
     expect(parseRoutingStrategy(undefined)).toBe('round-robin');
   });
 
-  test.each(['fill-most-used', 'FillMostUsed', ' FMU '])(
-    'loads %j as Fill Most Used and preserves the saved value during unrelated edits',
-    (strategy) => {
-      const yaml = `server: {port: 8317}\nrouting: {strategy: ${JSON.stringify(strategy)}}\n`;
-      const config = runVisualConfig(yaml, [{ port: '9000' }]);
-      expect(config.visualValues.routingStrategy).toBe('fill-most-used');
-      expect(parseYaml(config.applyVisualChangesToYaml(yaml))).toEqual({
-        server: { port: 9000 },
-        routing: { strategy },
-      });
-    }
-  );
+  test('treats the removed fill-most-used strategy as unknown', () => {
+    expect(parseRoutingStrategy('fill-most-used')).toBe('round-robin');
+  });
 
-  test.each(['weighted-round-robin', 'fill-most-used'] as const)(
+  test('preserves an unknown saved strategy during unrelated edits', () => {
+    const yaml = 'server: {port: 8317}\nrouting: {strategy: fill-most-used}\n';
+    const config = runVisualConfig(yaml, [{ port: '9000' }]);
+    expect(config.visualValues.routingStrategy).toBe('round-robin');
+    expect(parseYaml(config.applyVisualChangesToYaml(yaml))).toEqual({
+      server: { port: 9000 },
+      routing: { strategy: 'fill-most-used' },
+    });
+  });
+
+  test.each(['weighted-round-robin', 'fill-first'] as const)(
     'writes the canonical value when selecting %s',
     (routingStrategy) => {
       const yaml = 'routing:\n  strategy: round-robin\n';
@@ -39,9 +40,12 @@ describe('visual config routing strategy', () => {
     }
   );
 
-  test.each(['fill-most-used', 'fillmostused', 'fmu'])('finds routing strategy by %s', (query) => {
-    expect(searchConfigFields(query, (key) => key).map(({ fieldId }) => fieldId)).toContain(
-      'routingStrategy'
-    );
-  });
+  test.each(['weighted-round-robin', 'wrr', 'fill-first'])(
+    'finds routing strategy by %s',
+    (query) => {
+      expect(searchConfigFields(query, (key) => key).map(({ fieldId }) => fieldId)).toContain(
+        'routingStrategy'
+      );
+    }
+  );
 });
