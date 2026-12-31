@@ -11,6 +11,8 @@ import iconGrokDark from '@/assets/icons/grok-dark.svg';
 import iconIflow from '@/assets/icons/iflow.svg';
 import iconKimiDark from '@/assets/icons/kimi-dark.svg';
 import iconKimiLight from '@/assets/icons/kimi-light.svg';
+import iconOpencodeDark from '@/assets/icons/opencode-dark.svg';
+import iconOpencodeLight from '@/assets/icons/opencode-light.svg';
 import iconQwen from '@/assets/icons/qwen.svg';
 import iconVertex from '@/assets/icons/vertex.svg';
 import type { AuthFileItem, ResolvedTheme, ThemeColors } from '@/types';
@@ -95,6 +97,8 @@ export const AUTH_FILE_ICONS: Record<string, AuthFileIconAsset> = {
   xai: { light: iconGrok, dark: iconGrokDark },
   iflow: iconIflow,
   kimi: { light: iconKimiDark, dark: iconKimiLight },
+  opencode: { light: iconOpencodeLight, dark: iconOpencodeDark },
+  'opencode-go': { light: iconOpencodeLight, dark: iconOpencodeDark },
   qwen: iconQwen,
   vertex: iconVertex,
 };
@@ -162,6 +166,8 @@ export const getTypeLabel = (t: TFunction, type: string): string => {
   const translated = t(key);
   if (translated !== key) return translated;
   if (providerKey === 'iflow') return 'iFlow';
+  if (providerKey === 'opencode-go') return 'OpenCode Go';
+  if (providerKey === 'opencode') return 'OpenCode';
   return type.charAt(0).toUpperCase() + type.slice(1);
 };
 

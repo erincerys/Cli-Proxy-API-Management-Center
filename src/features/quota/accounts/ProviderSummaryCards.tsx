@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { getTypeLabel } from '@/features/authFiles/constants';
 import { normalizeAuthIndex } from '@/utils/authIndex';
-import type { QuotaFileEntry } from '../logic';
+import { resolvePluginDisplayProvider, type QuotaFileEntry } from '../logic';
 import { resolveQuotaReading } from '../pool/normalize';
 import { readResetGrantsForCard } from '../providers/claude/resetGrantReads';
 import type { QuotaCardState } from '../providers';
@@ -32,6 +32,9 @@ export function ProviderSummaryCards({ entries, quotaFor, now }: ProviderSummary
     const { windows } = resolveQuotaReading(entry, quota);
     return windows.length ? { ...quota, status: 'success', windows } : quota;
   };
+  const pluginDisplayProvider = resolvePluginDisplayProvider(entries);
+  const displayProvider = (provider: string) =>
+    provider === 'plugin' ? pluginDisplayProvider : provider;
   const summaries = buildProviderSummaries(entries, shown, cachedGrants, now);
   if (!summaries.length) return null;
 
@@ -42,7 +45,7 @@ export function ProviderSummaryCards({ entries, quotaFor, now }: ProviderSummary
         return (
           <section key={summary.provider} className={styles.summary}>
             <header className={styles.summaryHead}>
-              <h3>{getTypeLabel(t, summary.provider)}</h3>
+              <h3>{getTypeLabel(t, displayProvider(summary.provider))}</h3>
               <span>
                 {summary.remaining === null
                   ? '--'

@@ -29,11 +29,16 @@ const WINDOWS = [
 
 export function findAntigravityReading(
   file: AuthFileItem,
-  readings: readonly CompanionReading[]
+  readings: readonly CompanionReading[],
+  allowUnindexed = true
 ): CompanionReading | null {
   const authIndex = normalizeAuthIndex(file['auth_index'] ?? file.authIndex);
-  if (authIndex === null) return null;
-  return readings.find((r) => r.provider === 'antigravity' && r.auth_index === authIndex) ?? null;
+  if (authIndex !== null) {
+    const exact = readings.find((r) => r.provider === 'antigravity' && r.auth_index === authIndex);
+    if (exact) return exact;
+  }
+  if (!allowUnindexed) return null;
+  return readings.find((r) => r.provider === 'antigravity' && !r.auth_index) ?? null;
 }
 
 const resetMs = (window: CompanionWindow | undefined): number | null => {
@@ -88,8 +93,9 @@ export function applyAntigravityReadings(
   now: number
 ): Record<string, AntigravityReadingState> {
   let next = previous;
+  const allowUnindexed = files.length === 1;
   for (const file of files) {
-    const reading = findAntigravityReading(file, readings);
+    const reading = findAntigravityReading(file, readings, allowUnindexed);
     if (!reading) continue;
     const key = getQuotaCacheKey(file);
     const current = previous[key];

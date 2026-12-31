@@ -16,6 +16,7 @@ export type ProviderTabsProps = {
   counts: Record<string, number>;
   active: string;
   resolvedTheme: ResolvedTheme;
+  displayTypes?: Record<string, string>;
   onChange: (type: string) => void;
 };
 
@@ -28,6 +29,7 @@ export function ProviderTabs({
   counts,
   active,
   resolvedTheme,
+  displayTypes,
   onChange,
 }: ProviderTabsProps) {
   const { t } = useTranslation();
@@ -46,8 +48,9 @@ export function ProviderTabs({
     <div ref={tabsRef} className={styles.tabs} role="group" aria-label={t('auth_files.filter_all')}>
       {types.map((type) => {
         const isActive = active === type;
-        const label = type === 'all' ? t('auth_files.filter_all') : getTypeLabel(t, type);
-        const iconSrc = type === 'all' ? null : getAuthFileIcon(type, resolvedTheme);
+        const displayType = displayTypes?.[type] ?? type;
+        const label = type === 'all' ? t('auth_files.filter_all') : getTypeLabel(t, displayType);
+        const iconSrc = type === 'all' ? null : getAuthFileIcon(displayType, resolvedTheme);
 
         return (
           <button

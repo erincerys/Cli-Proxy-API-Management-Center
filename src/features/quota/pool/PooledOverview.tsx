@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore, useQuotaStore, useThemeStore } from '@/stores';
 import { getAuthFileIcon, getTypeLabel } from '@/features/authFiles/constants';
-import type { QuotaFileEntry } from '../logic';
+import { resolvePluginDisplayProvider, type QuotaFileEntry } from '../logic';
 import type { QuotaCardState } from '../providers';
 import type { UseQuotaCompanionResult } from '../hooks/useQuotaCompanion';
 import { applyAntigravityReadings } from '../providers/antigravity/reading';
@@ -159,10 +159,13 @@ export function PooledOverview({
           usageFactor
         )
       : null;
+  const pluginDisplayProvider = useMemo(() => resolvePluginDisplayProvider(entries), [entries]);
+  const displayProvider = (provider: string) =>
+    provider === 'plugin' ? pluginDisplayProvider : provider;
   const omittedNames = (reason: 'value' | 'quota') =>
     (combined?.omitted ?? [])
       .filter((item) => item.reason === reason)
-      .map((item) => getTypeLabel(t, item.provider))
+      .map((item) => getTypeLabel(t, displayProvider(item.provider)))
       .join(', ');
   const date = (at: number) =>
     new Date(at).toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
@@ -393,8 +396,8 @@ export function PooledOverview({
               const measured = complete && (burn !== null || usageFactor === 0);
               const promoted = activePromotions(promotions, pool.provider, now);
               const resets = pool.provider === 'codex' ? announcements : [];
-              const label = getTypeLabel(t, pool.provider);
-              const icon = getAuthFileIcon(pool.provider, theme);
+              const label = getTypeLabel(t, displayProvider(pool.provider));
+              const icon = getAuthFileIcon(displayProvider(pool.provider), theme);
               const color = COLORS[pool.provider] ?? COLORS.plugin;
               const empty = measured ? projection.emptyAt : null;
               return (
@@ -523,7 +526,7 @@ export function PooledOverview({
                   <div className={styles.resetRow} key={`${reset.provider}-${reset.at}-${i}`}>
                     <i style={{ background: COLORS[reset.provider] }} />
                     <div>
-                      <strong>{getTypeLabel(t, reset.provider)}</strong>
+                      <strong>{getTypeLabel(t, displayProvider(reset.provider))}</strong>
                       <small>{time(reset.at)}</small>
                     </div>
                     <b style={{ color: COLORS[reset.provider] }}>
@@ -541,7 +544,7 @@ export function PooledOverview({
               {shown.map(({ pool, factor }) => (
                 <div className={styles.health} key={pool.provider}>
                   <div>
-                    <span>{getTypeLabel(t, pool.provider)}</span>
+                    <span>{getTypeLabel(t, displayProvider(pool.provider))}</span>
                     <strong>
                       {pool.unknown
                         ? '—'

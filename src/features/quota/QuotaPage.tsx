@@ -43,6 +43,7 @@ import {
 } from './constants';
 import {
   buildTabCounts,
+  resolvePluginDisplayProvider,
   buildVisibleTabIds,
   canRefreshQuotaAfterList,
   classifyQuotaFiles,
@@ -191,6 +192,11 @@ export function QuotaPage() {
   );
 
   const entries = useMemo(() => classifyQuotaFiles(effectiveFiles), [effectiveFiles]);
+  const pluginDisplayProvider = useMemo(() => resolvePluginDisplayProvider(entries), [entries]);
+  const tabDisplayTypes = useMemo<Record<string, string> | undefined>(
+    () => (pluginDisplayProvider !== 'plugin' ? { plugin: pluginDisplayProvider } : undefined),
+    [pluginDisplayProvider]
+  );
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
   const visibleTabIds = useMemo<string[]>(
     () => buildVisibleTabIds(effectiveFiles),
@@ -395,6 +401,7 @@ export function QuotaPage() {
             counts={tabCounts}
             active={tab}
             resolvedTheme={resolvedTheme}
+            displayTypes={tabDisplayTypes}
             onChange={handleTabChange}
           />
         </div>

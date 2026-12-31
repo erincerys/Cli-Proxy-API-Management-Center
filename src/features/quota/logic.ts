@@ -31,6 +31,23 @@ export interface QuotaFileEntry {
   type: QuotaProviderType;
 }
 
+/** When every plugin credential shares one provider (e.g. opencode-go), show that name and logo. */
+export function resolvePluginDisplayProvider(entries: readonly QuotaFileEntry[]): string {
+  const providers = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type !== 'plugin') continue;
+    const raw =
+      entry.file.quotaProvider ??
+      entry.file['quota_provider'] ??
+      entry.file.provider ??
+      entry.file.type ??
+      '';
+    const normalized = String(raw).trim().toLowerCase();
+    if (normalized) providers.add(normalized);
+  }
+  return providers.size === 1 ? Array.from(providers)[0] : 'plugin';
+}
+
 /** A refresh-all intent belongs to the session that requested a successful list read. */
 export function canRefreshQuotaAfterList(
   requestedSession: number,
